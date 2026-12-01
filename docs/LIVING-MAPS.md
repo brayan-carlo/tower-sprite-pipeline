@@ -6,6 +6,8 @@ The lunar outpost is a 256 × 144 example with an eight-second loop. Watch the b
 
 El puesto lunar mide 256 × 144 píxeles y su ciclo dura ocho segundos. La baliza usa seis niveles de brillo. La baranda tiene su propia capa con transparencia para que un personaje pueda pasar detrás del metal y verse por los huecos.
 
+For an initial Codex installation, clone this repository into the skill directory. Para la primera instalación en Codex, clona el repositorio en la carpeta de la skill. [Installation guide](INSTALL.md)
+
 ## Rebuild the example · Reconstruir el ejemplo
 
 Use Python 3.12 with the packages in the repository requirements and FFmpeg on your PATH. You can also set `TOWER_SPRITE_FFMPEG_EXE` to the full path of your FFmpeg executable. Run the following from the repository root. Choose a fresh output directory for each build.

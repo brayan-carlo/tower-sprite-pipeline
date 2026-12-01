@@ -2,7 +2,7 @@
 
 ## Try the local tools
 
-Use Git and Python 3.12. The map renderer also uses FFmpeg. From PowerShell, clone the repository and install the documented dependencies in a separate virtual environment.
+Use Git, Python 3.12 and Pillow. From PowerShell, clone the repository and install the documented dependencies in a separate virtual environment.
 
 ```powershell
 git clone https://github.com/brayan-carlo/tower-sprite-pipeline.git
@@ -38,10 +38,6 @@ git clone https://github.com/brayan-carlo/tower-sprite-pipeline.git $skillDirect
 ```
 
 Open Codex with the skill available, attach an isolated PNG and ask for one action and view. You can name `$tower-sprite-pipeline` explicitly. [Skill entry point](../SKILL.md)
-
-## Try a layered map
-
-From the installed skill directory, run the lunar example with the repository's Python dependencies and FFmpeg. It builds a loop, a foreground layer and the scene manifest locally. In Codex, you can also attach a flat map and specify which surfaces should move. [Map command and editable example](LIVING-MAPS.md)
 
 ## Use FAL for new motion
 
