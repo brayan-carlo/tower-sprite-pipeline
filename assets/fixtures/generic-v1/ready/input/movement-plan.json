@@ -1,0 +1,17 @@
+[
+  {
+    "body_motion": "pose-1",
+    "frame_index": 1,
+    "phase": "phase-1"
+  },
+  {
+    "body_motion": "pose-2",
+    "frame_index": 2,
+    "phase": "phase-2"
+  },
+  {
+    "body_motion": "pose-3",
+    "frame_index": 3,
+    "phase": "phase-3"
+  }
+]

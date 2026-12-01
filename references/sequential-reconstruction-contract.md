@@ -1,7 +1,7 @@
 # Sequential Reconstruction Contract
 
 Read this file only when the manifest has `mode: sequential_reconstruction`.
-The canonical pilot is `assets/pilots/ogre_walk_s_8f.json`; do not substitute
+The pilot template is `assets/pilots/ogre_walk_s_8f.json`. Use a working copy with the project bound as described below. Do not substitute
 the deterministic six-frame manifest or its models, dimensions, budget or
 attempt policy.
 
@@ -49,24 +49,24 @@ link/junction outside the run.
 ## Python CLI
 
 Resolve `$python` to a real Python 3 runtime with Pillow and `$externalRoot`
-to a directory outside the project. The CLI is
+to a directory outside the project. Copy the pilot JSON there and set its `project_root` to the absolute path of the Unity project that contains the specified `source_path`. Set `$manifest` to the path of that working copy. Bind the same existing project in this shell with `$env:TOWER_SPRITE_PROJECT_ROOT = (Resolve-Path -LiteralPath $projectRoot).Path` for both the Python and Node commands. The CLI is
 `scripts/sequential_reconstruction.py` and exposes exactly these commands:
 
 ```powershell
 & $python scripts/sequential_reconstruction.py validate `
-  --manifest assets/pilots/ogre_walk_s_8f.json
+  --manifest $manifest
 
 & $python scripts/sequential_reconstruction.py prepare `
-  --manifest assets/pilots/ogre_walk_s_8f.json `
+  --manifest $manifest `
   --workspace-root $externalRoot --run-id $runId
 
 & $python scripts/sequential_reconstruction.py next-request `
-  --manifest assets/pilots/ogre_walk_s_8f.json `
+  --manifest $manifest `
   --run-manifest $runManifest `
   --request-output $runDir/input/references/frame-01-request.json
 
 & $python scripts/sequential_reconstruction.py resume `
-  --manifest assets/pilots/ogre_walk_s_8f.json `
+  --manifest $manifest `
   --run-manifest $runManifest `
   --request-output $runDir/input/references/frame-01-request.json
 
@@ -74,7 +74,7 @@ to a directory outside the project. The CLI is
   --run-manifest $runManifest --frame-index $frameIndex --raw $rawResult
 
 & $python scripts/sequential_reconstruction.py assemble `
-  --manifest assets/pilots/ogre_walk_s_8f.json --run-manifest $runManifest
+  --manifest $manifest --run-manifest $runManifest
 ```
 
 The backtick line continuations are PowerShell syntax; the flags above are the

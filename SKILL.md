@@ -1,19 +1,22 @@
 ---
 name: tower-sprite-pipeline
-description: Use when a character PNG needs a directional walk, run, attack, walking turn or sequence of sprite clips, or an existing sprite GIF needs a local equipment or appearance repair.
+description: Use when creating layered game maps, animating a flat background with directional water, shared wind, luminous species or wildlife encounters, or placing foreground objects that hide actors. Also use for directional character sprites, sequences and local sprite GIF repairs.
 ---
 
 # Tower Sprite Pipeline
 
 ## Purpose
 
-Create the requested action or sequence from a supplied isolated PNG. A natural request activates the skill; `$tower-sprite-pipeline` is optional. Keep outputs outside the game project. Technical assembly requires agent visual review before delivery; user acceptance and Unity validation remain separate.
+Create original game maps in the requested styles, animate an existing map from a still PNG or JPEG, or create a character action or sequence from an isolated PNG. A natural request activates the skill. Keep outputs outside the game project. Review the rendered result before delivery. Record technical review, user acceptance and engine validation separately.
 
 Always preserve the visual style of the user's original PNG through guides, animation, retouching and export. At native size, identify a distinctive character feature and a material sample. Carry their contour, palette, local contrast and mark size into each new view. A reviewed clip shows how those features move. The original defines how they are drawn, including sharp pixel clusters or soft transitions when present. Record the observations in `subject.appearance` on supported new profiles and in the guide brief.
 
 The [reviewed examples](examples/README.md) include two walk sources, two frontal attacks, game-size previews and the actual exported GIFs and sheets. For command-line planning, pass a requested non-default frame count and duration as numeric `--frames` and `--frame-ms` arguments.
 
 ## Route
+
+- For “dale vida a este fondo”, “brisa hacia la izquierda”, “el río sale por aquí” or “una variante con vida”, read the [environmental interpretation and encounter guide](references/environmental-coherence.md) and [living backgrounds](references/living-backgrounds.md). Inventory each visible family, exposure, load, attachment and protected material at game scale. Translate wind and flow directions separately into the editable recipe. Check the decoded result against annotated controls before approval.
+- For original maps or a batch with delegated technical approval, follow [creating maps in layers](references/layered-map-production.md). Test a walking sprite behind foreground solids and through openings. When the brief includes wildlife, choose animals and small actions that fit the habitat. Keep each encounter optional in the game and publish the quiet ambient loop as its own GIF.
 
 - For a frontal, rear or three-quarter walk or attack, a walking turn, or a sequence such as «camina de perfil, gira hacia mí y ataca», follow [directional views and sequences](references/directional-views.md). Plan the requested clips and reuse reviewed angle-specific guides. A standalone walk, turn or attack produces one clip. The turn binds two poses and the sequence preview reuses approved clips at their own game timing.
 

@@ -1,0 +1,49 @@
+{
+  "layers": [
+    {
+      "id": "baliza-esclusa",
+      "kind": "scenery",
+      "plane": "terrain",
+      "origin": [
+        208,
+        34
+      ],
+      "underlay": "piezas/suelo-baliza.png",
+      "pose_cycles": 1,
+      "poses": [
+        "piezas/baliza-0.png",
+        "piezas/baliza-0.png",
+        "piezas/baliza-0.png",
+        "piezas/baliza-0.png",
+        "piezas/baliza-0.png",
+        "piezas/baliza-0.png",
+        "piezas/baliza-1.png",
+        "piezas/baliza-2.png",
+        "piezas/baliza-3.png",
+        "piezas/baliza-4.png",
+        "piezas/baliza-5.png",
+        "piezas/baliza-5.png",
+        "piezas/baliza-5.png",
+        "piezas/baliza-5.png",
+        "piezas/baliza-5.png",
+        "piezas/baliza-4.png",
+        "piezas/baliza-3.png",
+        "piezas/baliza-2.png",
+        "piezas/baliza-1.png",
+        "piezas/baliza-0.png"
+      ]
+    },
+    {
+      "id": "baranda-pasarela",
+      "kind": "scenery",
+      "plane": "foreground",
+      "origin": [
+        124,
+        85
+      ],
+      "ground_y": 101,
+      "image": "piezas/baranda.png",
+      "underlay": "piezas/suelo-baranda.png"
+    }
+  ]
+}

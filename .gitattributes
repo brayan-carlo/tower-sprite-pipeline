@@ -9,3 +9,4 @@
 LICENSE text eol=lf
 *.png binary
 *.gif binary
+*.gz binary

@@ -38,13 +38,13 @@ Points are finite numeric `[x,y]` coordinates in each actual image, with pixel c
 
 ## Commands
 
-Use discovered runtimes and absolute actual paths. These are command templates; paths must come from real files and tool results.
+Run these commands from the skill root. Set the PowerShell variables to the parent manifest, annotations and output directories for this job. Use the child manifest returned by `align` for the other commands.
 
 ```powershell
-& $pythonExe -B scripts/sprite_alignment_workflow.py align --run-manifest 'C:/actual/parent/run-manifest.json' --anchors-file 'C:/actual/annotations.json' --output-root 'C:/actual/aligned-runs'
-& $pythonExe -B scripts/generic_sprite_workflow.py inspect --run-manifest 'C:/actual/derived/run-manifest.json'
-& $pythonExe -B scripts/generic_sprite_workflow.py review --run-manifest 'C:/actual/derived/run-manifest.json' --review-file 'C:/actual/aligned-review.json'
-& $pythonExe -B scripts/generic_sprite_workflow.py export --run-manifest 'C:/actual/derived/run-manifest.json' --output-dir 'C:/actual/centered-delivery'
+& $pythonExe -B scripts/sprite_alignment_workflow.py align --run-manifest $parentManifest --anchors-file $anchorsFile --output-root $outputRoot
+& $pythonExe -B scripts/generic_sprite_workflow.py inspect --run-manifest $childManifest
+& $pythonExe -B scripts/generic_sprite_workflow.py review --run-manifest $childManifest --review-file $reviewFile
+& $pythonExe -B scripts/generic_sprite_workflow.py export --run-manifest $childManifest --output-dir $deliveryDir
 ```
 
 `align` returns `READY_FOR_VISUAL_REVIEW`, a real new manifest and `delivery_allowed:false`. Its zero additional reservation does not erase the parent's spent/reserved cost or authorize a fresh paid budget. `revise` on a local derivative returns `LOCAL_DERIVATION_REVISION_REQUIRED`; use a new local derivation for corrected annotations, or return to an authorized original generation for an actual art defect.

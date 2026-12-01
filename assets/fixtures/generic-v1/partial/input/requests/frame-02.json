@@ -1,0 +1,24 @@
+{
+  "frame_index": 2,
+  "instructions": {
+    "animation": "running",
+    "background": "solid uniform run chroma, no shadow, no gradient",
+    "body_motion": "right foot planted forward, left leg trailing",
+    "direction": "east",
+    "framing": "one complete character, bottom-center grounded, no crop",
+    "identity": "preserve the same character, face, proportions, clothing, equipment, palette and art style",
+    "phase": "right-foot contact"
+  },
+  "model": "fal-ai/nano-banana-2/edit",
+  "references": [
+    {
+      "path": "input/source/master.png",
+      "role": "master"
+    },
+    {
+      "path": "normalized/frames/frame-01.png",
+      "role": "previous_accepted"
+    }
+  ],
+  "request_fingerprint": "e48cd2632079f8f48ce30fc22cc954f4042d415494e27e87f04af3961870ecc3"
+}

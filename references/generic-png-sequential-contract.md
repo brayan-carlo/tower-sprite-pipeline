@@ -23,16 +23,12 @@ Una corrida abarca exactamente una animación y una dirección. Si falta `frame_
 
 ## Parámetros y staging
 
-Resolver runtimes sin instalar junto a la skill:
+Desde la raíz de la skill, activa el entorno Python y localiza los ejecutables en `PATH`.
 
 ```powershell
-$pipelineHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else {
-    Join-Path ([Environment]::GetFolderPath('UserProfile')) '.codex'
-}
-$skillRoot = Join-Path $pipelineHome 'skills\tower-sprite-pipeline'
-$runtimeRoot = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.cache\codex-runtimes\codex-primary-runtime\dependencies'
-$python = Join-Path $runtimeRoot 'python\python.exe'
-$node = Join-Path $runtimeRoot 'node\bin\node.exe'
+$skillRoot = (Get-Location).Path
+$python = (Get-Command python -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+$node = (Get-Command node -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 $pipeline = Join-Path $skillRoot 'scripts\generic_sprite_pipeline.py'
 $adapter = Join-Path $skillRoot 'scripts\fal_generic_generate.mjs'
 $env:PYTHONDONTWRITEBYTECODE = '1'

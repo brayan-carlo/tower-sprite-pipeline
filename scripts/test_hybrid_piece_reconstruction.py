@@ -20,14 +20,6 @@ import hybrid_joint_reconstruction as joint
 SKILL_ROOT = Path(__file__).resolve().parents[1]
 
 
-def required_external_file(environment_name: str) -> Path:
-    value = os.environ.get(environment_name)
-    if not value:
-        raise RuntimeError(f"{environment_name}_REQUIRED")
-    return Path(value).resolve(strict=True)
-
-
-ORIGINAL_MASTER = required_external_file("TOWER_SPRITE_ORIGINAL_MASTER")
 HYBRID_MANIFEST = SKILL_ROOT / "assets/pilots/ogre_walk_s_8f_hybrid.json"
 
 
@@ -290,10 +282,23 @@ class RealOgreContactAcceptanceTests(unittest.TestCase):
         self.run_id = "20260829-task-6-real-ogre-contact-poses"
 
     def test_real_contacts_pass_joint_reconstruction_gates(self):
-        before = hybrid.sha256_file(ORIGINAL_MASTER)
-        run_dir = hybrid.prepare_pilot(
-            hybrid.validate_manifest(HYBRID_MANIFEST), self.workspace, self.run_id
-        )
+        supplied = os.environ.get("TOWER_SPRITE_OGRE_TECHNICAL_MASTER")
+        if not supplied:
+            self.skipTest("set TOWER_SPRITE_OGRE_TECHNICAL_MASTER to the original 512x832 Ogre technical PNG")
+        master = Path(supplied).resolve(strict=True)
+        before = hybrid.sha256_file(master)
+        self.assertEqual("5EB1EF6894429B8B644BB35A97ADFCE8008908BCD9602950224D8D18DA6CC0CB", before.upper())
+        manifest = json.loads(HYBRID_MANIFEST.read_text(encoding="utf-8"))
+        manifest["project_root"] = str(master.parent)
+        manifest["source_path"] = master.name
+        manifest_path = self.workspace.parent / "pilot.json"
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        try:
+            run_dir = hybrid.prepare_pilot(
+                hybrid.validate_manifest(manifest_path), self.workspace, self.run_id
+            )
+        finally:
+            self.assertEqual(before, hybrid.sha256_file(master))
         report = json.loads(
             (run_dir / "reports" / "contact_qa.json").read_text(encoding="utf-8")
         )
@@ -303,7 +308,6 @@ class RealOgreContactAcceptanceTests(unittest.TestCase):
         self.assertNotIn("CENTER_DRIFT", report["failures"])
         self.assertNotIn("NEW_ALPHA_COMPONENTS", report["failures"])
         self.assertEqual(0, report["checks"]["protected_pixels"]["rgba_mismatch"])
-        self.assertEqual(before, hybrid.sha256_file(ORIGINAL_MASTER))
 
 
 class HybridManifestTests(HybridTestCase):
@@ -1565,7 +1569,7 @@ class HybridWorkspaceAndCliTests(HybridTestCase):
 
     def test_cli_help_exposes_only_the_three_offline_commands(self):
         result = subprocess.run(
-            [sys.executable, str(Path(hybrid.__file__)), "--help"],
+            [sys.executable, "-B", str(Path(hybrid.__file__)), "--help"],
             check=False,
             capture_output=True,
             text=True,
@@ -1581,6 +1585,7 @@ class HybridWorkspaceAndCliTests(HybridTestCase):
         result = subprocess.run(
             [
                 sys.executable,
+                "-B",
                 str(Path(hybrid.__file__)),
                 "prepare-pilot",
                 "--manifest",

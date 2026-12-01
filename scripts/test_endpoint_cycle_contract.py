@@ -3,6 +3,8 @@ import importlib
 from datetime import datetime,timedelta,timezone
 from decimal import Decimal
 import copy
+import gzip
+import hashlib
 import io
 import json
 import os
@@ -17,10 +19,12 @@ import uuid
 from unittest.mock import patch
 from PIL import Image
 from sheet_workflow_state import WorkflowError, encoded, sha_file, scope_sha
+from sprite_runtime import resolve_node, transport_environment
 import sprite_task_ledger as ledger
 
-SCHEMA_ROOT=Path(os.environ.get('TOWER_SPRITE_ENDPOINT_SCHEMA_DIR', str(Path(__file__).resolve().parents[1]/'assets/fixtures/private/endpoint-schemas')))
-NO_MEDIA_RECORDED_BODY=Path(os.environ.get('TOWER_SPRITE_NO_MEDIA_FIXTURE', str(SCHEMA_ROOT.parent/'provider-error-response.body.json')))
+ENDPOINT_FIXTURES = Path(__file__).resolve().parents[1] / 'assets' / 'fixtures' / 'endpoint-cycle'
+SCHEMA_ROOT = Path(os.environ.get('TOWER_SPRITE_ENDPOINT_SCHEMA_DIR', ENDPOINT_FIXTURES))
+NO_MEDIA_RECORDED_BODY = Path(os.environ.get('TOWER_SPRITE_NO_MEDIA_FIXTURE', ENDPOINT_FIXTURES / 'provider-error-response.body.json'))
 
 
 class EndpointFixture:
@@ -290,7 +294,6 @@ class EndpointContractTests(unittest.TestCase):
     def module(self):
         return importlib.import_module('endpoint_cycle_contract')
 
-    @unittest.skipUnless(SCHEMA_ROOT.is_dir(),'read-only reviewed endpoint schemas unavailable')
     def test_budget_increase_accepts_fresh_scope_within_effective_cap(self):
         e=self.module()
         with tempfile.TemporaryDirectory(prefix='endpoint-effective-cap-') as temp:
@@ -304,7 +307,6 @@ class EndpointContractTests(unittest.TestCase):
             self.assertEqual(context['manifest']['authorization']['max_cost_usd'],1.2)
             e.validate_job(context,'pose_edit')
 
-    @unittest.skipUnless(SCHEMA_ROOT.is_dir(),'read-only reviewed endpoint schemas unavailable')
     def test_budget_increase_rejects_fresh_scope_above_effective_cap(self):
         e=self.module()
         with tempfile.TemporaryDirectory(prefix='endpoint-over-effective-cap-') as temp:
@@ -312,7 +314,6 @@ class EndpointContractTests(unittest.TestCase):
             with self.assertRaisesRegex(WorkflowError,'^TASK_SCOPE_MISMATCH$'):
                 e.load_context(f.path)
 
-    @unittest.skipUnless(SCHEMA_ROOT.is_dir(),'read-only reviewed endpoint schemas unavailable')
     def test_budget_increase_keeps_existing_local_limit_and_scope_seal(self):
         e=self.module()
         with tempfile.TemporaryDirectory(prefix='endpoint-existing-local-cap-') as temp:
@@ -358,14 +359,33 @@ class EndpointContractTests(unittest.TestCase):
         program="""import fs from'node:fs';const{runCommand}=await import(process.argv[1]);const calls=[];const body=fs.readFileSync(process.argv[3]);const retry=JSON.parse(process.argv[4]);
 const fetchImpl=async(url,options={})=>{const method=options.method??'GET';calls.push({method,url:String(url)});if(method!=='GET')throw Error('unexpected POST');if(String(url).endsWith('/status?logs=0'))return new Response(JSON.stringify({status:'COMPLETED',request_id:'synthetic-no-media-id'}),{status:200});if(String(url).endsWith('/requests/synthetic-no-media-id'))return new Response(body,{status:422,headers:retry===null?{}:{'X-Fal-Needs-Retry':retry}});throw Error('unexpected mocked URL');};
 const result=await runCommand('execute',process.argv[2],{key:'synthetic-offline-key',fetchImpl});process.stdout.write(JSON.stringify({result,calls}));"""
-        node=Path.home()/'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node.exe';env={k:os.environ[k] for k in ('SystemRoot','WINDIR','USERPROFILE','HOME','HOMEDRIVE','HOMEPATH','TEMP','TMP') if k in os.environ}
-        child=subprocess.run([str(node),'--input-type=module','-e',program,Path(bridge.__file__).with_name('fal_sheet_transport.mjs').as_uri(),str(directory),str(body_path),json.dumps(retry_header)],capture_output=True,env=env,timeout=30)
+        transport_uri = Path(bridge.__file__).with_name('fal_sheet_transport.mjs').as_uri()
+        child = subprocess.run(
+            [resolve_node(), '--input-type=module', '-e', program, transport_uri,
+             str(directory), str(body_path), json.dumps(retry_header)],
+            capture_output=True, env=transport_environment(), timeout=30,
+        )
         self.assertEqual(child.returncode,0,'Mock producer exited unsuccessfully; raw diagnostics deliberately omitted.')
         self.assertLess(len(child.stdout),65536);self.assertLess(len(child.stderr),65536);self.assertNotIn(b'data:image',child.stdout+child.stderr)
         result=json.loads(child.stdout);self.assertTrue(all(call['method']=='GET' for call in result['calls']));self.assertEqual(len(result['calls']),2)
         return f,result['result']
 
-    @unittest.skipUnless(SCHEMA_ROOT.is_dir() and NO_MEDIA_RECORDED_BODY.is_file(),'read-only recorded no-media/schema evidence unavailable')
+    def test_no_media_v2_with_inline_image_through_mocked_transport_and_offline_reader(self):
+        e = self.module()
+        # Two synthetic 1x1 PNGs, one with a long text chunk, exercise a full-size inline response.
+        fixture = ENDPOINT_FIXTURES / 'no-media.json.gz'
+        payload = gzip.decompress(fixture.read_bytes())
+        original_sha = sha_file(fixture)
+        self.assertEqual(len(payload), 2_973_863)
+        self.assertEqual(hashlib.sha256(payload).hexdigest(), 'a1bc8dd3040a07f35b48876c92723083259ae362f4e2b151fa0ee4bc083b29c4')
+        self.assertIn(b'data:image/png;base64,', payload)
+        with tempfile.TemporaryDirectory(prefix='endpoint-no-media-inline-') as temp:
+            f,produced=self.no_media_producer_fixture(temp,payload);self.assertEqual(produced['state'],'RESULT_INVALID');self.assertEqual(produced['block_reason'],'PROVIDER_NO_MEDIA_GENERATED')
+            sequence=f.state()['sequence'];verified=e.validate_endpoint_invalid_result(f.path,'pose_edit')
+            self.assertEqual(verified['reason'],'PROVIDER_NO_MEDIA_GENERATED');self.assertEqual(verified['request_id'],'synthetic-no-media-id');self.assertEqual(f.state()['sequence'],sequence)
+        self.assertEqual(sha_file(fixture),original_sha)
+
+    @unittest.skipUnless(NO_MEDIA_RECORDED_BODY.is_file(), 'Set TOWER_SPRITE_NO_MEDIA_FIXTURE to replay a recorded response')
     def test_no_media_v2_actual_recorded_body_through_real_mocked_producer_and_c_reader(self):
         e=self.module();payload=NO_MEDIA_RECORDED_BODY.read_bytes();original_sha=sha_file(NO_MEDIA_RECORDED_BODY)
         self.assertEqual(len(payload),2973863);self.assertEqual(original_sha,'608adcbfb46f8791a2ad140296051b46c1a37bc338bd0b7aecab3176cbe07ab7')
@@ -375,7 +395,6 @@ const result=await runCommand('execute',process.argv[2],{key:'synthetic-offline-
             self.assertEqual(verified['reason'],'PROVIDER_NO_MEDIA_GENERATED');self.assertEqual(verified['request_id'],'synthetic-no-media-id');self.assertEqual(f.state()['sequence'],sequence)
         self.assertEqual(sha_file(NO_MEDIA_RECORDED_BODY),original_sha)
 
-    @unittest.skipUnless(SCHEMA_ROOT.is_dir(),'read-only reviewed schemas unavailable')
     def test_no_media_v2_result_over_five_mib_and_exact_32mib_are_bounded_and_fast(self):
         e=self.module()
         for size in (5*1024*1024+4096,32*1024*1024):
@@ -385,7 +404,6 @@ const result=await runCommand('execute',process.argv[2],{key:'synthetic-offline-
                 self.assertEqual(verified['reason'],'PROVIDER_NO_MEDIA_GENERATED');self.assertLess(elapsed,15)
                 print(json.dumps(dict(check='no-media-c-bounded-read',result_bytes=size,validation_seconds=round(elapsed,6))),flush=True)
 
-    @unittest.skipUnless(SCHEMA_ROOT.is_dir(),'read-only reviewed schemas unavailable')
     def test_no_media_v2_tamper_schema_fallback_and_oversize_do_not_gain_terminal_authority(self):
         e=self.module()
         with tempfile.TemporaryDirectory(prefix='endpoint-no-media-tamper-') as temp:
@@ -426,7 +444,6 @@ const result=await runCommand('execute',process.argv[2],{key:'synthetic-offline-
                 else:
                     with self.assertRaises(WorkflowError):e.video_stream(context,'video_ab')
 
-    @unittest.skipUnless(SCHEMA_ROOT.is_dir(),'read-only reviewed endpoint schemas unavailable')
     def test_node_only_durable_id_recovers_after_gate_reject_and_expired_quote_with_mirror_lag(self):
         e=self.module();import sprite_task_bridge as bridge
         for downloaded in (False,True):
@@ -452,8 +469,11 @@ const result=await runCommand('execute',process.argv[2],{key:'synthetic-offline-
                 program="""const{runCommand}=await import(process.argv[1]);const calls=[];
 const fetchImpl=async(url,options={})=>{calls.push({url:String(url),method:options.method??'GET'});if((options.method??'GET')!=='GET'||!String(url).includes('/requests/known-ab-node-only/'))throw Error('unexpected recovery request');return new Response(JSON.stringify({status:'IN_PROGRESS'}),{status:200});};
 const result=await runCommand('execute',process.argv[2],{fetchImpl,key:'synthetic-offline-key',now:()=>Date.now()+7200000});process.stdout.write(JSON.stringify({result,calls}));"""
-                node=Path.home()/'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node.exe';env={k:os.environ[k] for k in ('SystemRoot','WINDIR','USERPROFILE','HOME','HOMEDRIVE','HOMEPATH','TEMP','TMP') if k in os.environ}
-                child=subprocess.run([str(node),'--input-type=module','-e',program,Path(bridge.__file__).with_name('fal_sheet_transport.mjs').as_uri(),str(directory)],capture_output=True,env=env,timeout=30)
+                transport_uri = Path(bridge.__file__).with_name('fal_sheet_transport.mjs').as_uri()
+                child = subprocess.run(
+                    [resolve_node(), '--input-type=module', '-e', program, transport_uri, str(directory)],
+                    capture_output=True, env=transport_environment(), timeout=30,
+                )
                 self.assertEqual(child.returncode,0,child.stderr.decode(errors='replace'));transport=json.loads(child.stdout)
                 self.assertEqual(transport['result']['state'],'DOWNLOADED' if downloaded else 'IN_PROGRESS',transport)
                 self.assertTrue(all(call['method']=='GET' for call in transport['calls']))
@@ -468,7 +488,6 @@ const result=await runCommand('execute',process.argv[2],{fetchImpl,key:'syntheti
                 with self.assertRaises(WorkflowError):bridge.check_context(f.message('video_ab'))
                 state_path.write_bytes(original_state)
 
-    @unittest.skipUnless(SCHEMA_ROOT.is_dir(),'read-only reviewed endpoint schemas unavailable')
     def test_marker_without_durable_id_never_acquires_recovery_post_authority(self):
         e=self.module();import sprite_task_bridge as bridge
         with tempfile.TemporaryDirectory(prefix='endpoint-unknown-') as temp:
@@ -494,7 +513,6 @@ const result=await runCommand('execute',process.argv[2],{fetchImpl,key:'syntheti
         f.write(directory/'job-state.json',state)
         return f,proof
 
-    @unittest.skipUnless(SCHEMA_ROOT.is_dir(),'read-only reviewed endpoint schemas unavailable')
     def test_completed_invalid_result_reader_is_readonly_known_id_bound_and_crash_recoverable(self):
         e=self.module()
         for state in ('RESULT_READY','COMPLETED','RESULT_INVALID'):
@@ -517,7 +535,6 @@ const result=await runCommand('execute',process.argv[2],{fetchImpl,key:'syntheti
                 changed=copy.deepcopy(proof);changed['request_id']='foreign-proof-request';f.write(directory/'result-invalid.json',changed)
                 with self.assertRaises(WorkflowError):e.validate_endpoint_invalid_result(f.path,'pose_edit')
 
-    @unittest.skipUnless(SCHEMA_ROOT.is_dir(),'read-only reviewed endpoint schemas unavailable')
     def test_invalid_result_proof_cannot_terminalize_a_valid_2048_output(self):
         e=self.module()
         with tempfile.TemporaryDirectory(prefix='endpoint-valid-result-') as temp:
@@ -525,7 +542,6 @@ const result=await runCommand('execute',process.argv[2],{fetchImpl,key:'syntheti
             proof['download'].update(body_sha256=e.digest(payload),bytes=len(payload));(directory/'result-evidence'/('output-'+e.digest(payload)+'.bin')).write_bytes(payload);f.write(directory/'result-invalid.json',proof)
             with self.assertRaises(WorkflowError):e.validate_endpoint_invalid_result(f.path,'pose_edit')
 
-    @unittest.skipUnless(SCHEMA_ROOT.is_dir(),'read-only reviewed endpoint schemas unavailable')
     def test_completed_empty_200_output_is_preserved_and_rederived_as_not_png(self):
         e=self.module()
         with tempfile.TemporaryDirectory(prefix='endpoint-empty-result-') as temp:
@@ -533,7 +549,6 @@ const result=await runCommand('execute',process.argv[2],{fetchImpl,key:'syntheti
             proof['reason']='RESULT_NOT_PNG';proof['download'].update(body_sha256=e.digest(payload),bytes=0);(directory/'result-evidence'/('output-'+e.digest(payload)+'.bin')).write_bytes(payload);f.write(directory/'result-invalid.json',proof)
             verified=e.validate_endpoint_invalid_result(f.path,'pose_edit');self.assertEqual(verified['reason'],'RESULT_NOT_PNG')
 
-    @unittest.skipUnless(SCHEMA_ROOT.is_dir(),'read-only reviewed endpoint schemas unavailable')
     def test_actual_invalid_result_failed_outcome_supports_directed_correction_with_same_config_and_id(self):
         e=self.module()
         with tempfile.TemporaryDirectory(prefix='endpoint-invalid-correction-') as temp:
@@ -614,7 +629,6 @@ const result=await runCommand('execute',process.argv[2],{fetchImpl,key:'syntheti
         self.assertEqual(result.returncode,2)
         self.assertEqual(set(json.loads(result.stdout)),{'state','block_reason'})
 
-    @unittest.skipUnless(SCHEMA_ROOT.is_dir(),'read-only reviewed endpoint schemas unavailable')
     def test_pose_bridge_real_quote_and_known_id_recovery_survive_later_reject(self):
         import sprite_task_bridge as bridge
         with tempfile.TemporaryDirectory(prefix='endpoint-boundary-') as temp:
@@ -628,7 +642,6 @@ const result=await runCommand('execute',process.argv[2],{fetchImpl,key:'syntheti
             marked=bridge.before_submit(fixture.message('pose_edit',True))
             self.assertFalse(marked['submit_allowed'])
 
-    @unittest.skipUnless(SCHEMA_ROOT.is_dir(),'read-only reviewed endpoint schemas unavailable')
     def test_remaining_quote_tamper_blocks_pose_before_marker(self):
         import sprite_task_bridge as bridge
         with tempfile.TemporaryDirectory(prefix='endpoint-boundary-') as temp:
@@ -636,7 +649,6 @@ const result=await runCommand('execute',process.argv[2],{fetchImpl,key:'syntheti
             with self.assertRaises(WorkflowError):bridge.before_submit(fixture.message('pose_edit',True))
             self.assertFalse(fixture.state()['operations'][fixture.aid+':pose_edit']['submission_started'])
 
-    @unittest.skipUnless(SCHEMA_ROOT.is_dir(),'read-only reviewed endpoint schemas unavailable')
     def test_preparation_accepts_other_lossless_encoding_but_rejects_any_changed_pixel(self):
         e=self.module()
         with tempfile.TemporaryDirectory(prefix='endpoint-prep-') as temp:
@@ -646,7 +658,6 @@ const result=await runCommand('execute',process.argv[2],{fetchImpl,key:'syntheti
             changed.putpixel((400,400),(1,2,3));changed.save(target)
             with self.assertRaises(WorkflowError):e.load_context(fixture.path)
 
-    @unittest.skipUnless(SCHEMA_ROOT.is_dir(),'read-only reviewed endpoint schemas unavailable')
     def test_hold_stale_reports_and_experiment_token_race_block_new_post(self):
         e=self.module();import sprite_task_bridge as bridge
         with tempfile.TemporaryDirectory(prefix='endpoint-gates-') as temp:
@@ -661,7 +672,6 @@ const result=await runCommand('execute',process.argv[2],{fetchImpl,key:'syntheti
             with self.assertRaises(WorkflowError):bridge.check_context(fixture.message('pose_edit'))
             report.write_bytes(original)
 
-    @unittest.skipUnless(SCHEMA_ROOT.is_dir(),'read-only reviewed endpoint schemas unavailable')
     def test_future_quotes_expiry_unit_multiplier_addons_and_amount_replay(self):
         e=self.module()
         with tempfile.TemporaryDirectory(prefix='endpoint-quotes-') as temp:
@@ -679,7 +689,6 @@ const result=await runCommand('execute',process.argv[2],{fetchImpl,key:'syntheti
                     with self.assertRaises(WorkflowError):e.validate_quote(context,'video_ba',execution=False,quote_sha=sha_file(path),amount='0.4')
             path.write_bytes(original)
 
-    @unittest.skipUnless(SCHEMA_ROOT.is_dir(),'read-only reviewed endpoint schemas unavailable')
     def test_second_endpoint_wrong_request_claim_and_materialization_are_not_accepted(self):
         e=self.module();import sprite_task_bridge as bridge
         with tempfile.TemporaryDirectory(prefix='endpoint-pair-') as temp:
@@ -699,11 +708,12 @@ const result=await runCommand('execute',process.argv[2],{fetchImpl,key:'syntheti
         self.assertEqual(e.node_config_sha(dict(cap=1.0)),scope_sha(dict(cap=1)))
         for cap in (1.14,29.232,0.000001,1e-7):
             code="const fs=require('fs'),c=require('crypto');let v=JSON.parse(fs.readFileSync(0,'utf8'));process.stdout.write(c.createHash('sha256').update(JSON.stringify(v,null,2)+'\\n').digest('hex'));"
-            node=Path.home()/'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node.exe'
-            expected=subprocess.run([str(node),'-e',code],input=json.dumps(dict(cap=cap)).encode(),stdout=subprocess.PIPE,check=True).stdout.decode()
+            expected = subprocess.run(
+                [resolve_node(), '-e', code], input=json.dumps(dict(cap=cap)).encode(),
+                stdout=subprocess.PIPE, check=True,
+            ).stdout.decode()
             self.assertEqual(e.node_config_sha(dict(cap=cap)),expected)
 
-    @unittest.skipUnless(SCHEMA_ROOT.is_dir(),'read-only reviewed endpoint schemas unavailable')
     def test_second_attempt_requires_real_directed_correction_review_and_exact_payload_delta(self):
         e=self.module()
         with tempfile.TemporaryDirectory(prefix='endpoint-correction-') as temp:
@@ -731,7 +741,6 @@ const result=await runCommand('execute',process.argv[2],{fetchImpl,key:'syntheti
                     review_path.write_bytes(encoded(bad))
                     with self.assertRaises(WorkflowError):e.validate_endpoint_correction_review(f.task['task_manifest'],'run1',path,review_path)
 
-    @unittest.skipUnless(SCHEMA_ROOT.is_dir(),'read-only reviewed endpoint schemas unavailable')
     def test_directed_correction_can_bind_actual_known_terminal_failure_evidence(self):
         e=self.module();import sprite_task_bridge as bridge
         with tempfile.TemporaryDirectory(prefix='endpoint-failed-correction-') as temp:
@@ -747,7 +756,6 @@ const result=await runCommand('execute',process.argv[2],{fetchImpl,key:'syntheti
             state['request_id']='foreign';state_path.write_bytes(encoded(state))
             with self.assertRaises(WorkflowError):e.validate_endpoint_correction_review(f.task['task_manifest'],'run1',path,review_path)
 
-    @unittest.skipUnless(SCHEMA_ROOT.is_dir(),'read-only reviewed endpoint schemas unavailable')
     def test_full_composite_parent_public_alignment_review_export_and_gate_revocation(self):
         import generic_sprite_workflow as workflow
         from sprite_alignment_workflow import align_manifest

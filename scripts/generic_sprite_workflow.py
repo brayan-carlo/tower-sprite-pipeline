@@ -9,7 +9,6 @@ import math
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -20,6 +19,7 @@ from PIL import Image
 from sheet_images import assemble_sheet, consistency_diagnostics, SheetImageError, VIDEO_SCALE_POLICY
 from sheet_video import prepare_source, sample_video, resolve_ffmpeg, VideoError
 from sheet_workflow_state import WorkflowError, atomic_json, encoded, new_or_identical, read_json, run_lock, scope_sha, sha_file
+from sprite_runtime import resolve_node as _node_exe, transport_environment
 import sprite_task_ledger as task_ledger
 import action_video_review as motion_review
 import opaque_sheet_review as sheet_review
@@ -155,7 +155,7 @@ def plan_request(text, source_orientation=None, *, frames=None, frame_ms=None):
     return result
 
 
-def _options(options):
+def _options(options, *, background_layer=False):
     natural = options.get('request_text')
     if natural:
         plan = plan_request(natural, options.get('source_orientation'), frames=options.get('frames'), frame_ms=options.get('frame_ms'))
@@ -179,8 +179,8 @@ def _options(options):
     except ValueError:
         raise WorkflowError('ORIENTATION_INVALID') from None
     start_orientation = options.get('start_orientation')
-    turn = action == 'walk_turn' or requested_action == 'walk_turn'
-    guide_generation = requested_action == 'view_guide'
+    turn = not background_layer and (action == 'walk_turn' or requested_action == 'walk_turn')
+    guide_generation = not background_layer and requested_action == 'view_guide'
     strategy = options.get('strategy', 'auto')
     if turn:
         action = 'walk_turn'
@@ -195,7 +195,7 @@ def _options(options):
             requested_action = clip['requested_action']
     elif start_orientation:
         raise WorkflowError('TURN_VIEWS_INVALID')
-    depth_action = views.is_depth_view(orientation) and action in {'walk','attack'}
+    depth_action = not background_layer and views.is_depth_view(orientation) and action in {'walk','attack'}
     guided = turn or depth_action and strategy != 'sheet'
     if not guided and (options.get('start_guide') or options.get('end_guide')):
         raise WorkflowError('GUIDE_CONDITIONING_REQUIRES_VIDEO')
@@ -304,13 +304,6 @@ def _poll(value):
     if not isinstance(value,(int,float)) or isinstance(value,bool) or not math.isfinite(value) or not 0<=value<=300:raise WorkflowError('POLL_SECONDS_INVALID')
     return value
 
-def _node_exe():
-    configured=os.environ.get('TOWER_SPRITE_NODE_EXE')
-    candidates=[configured] if configured else [str(Path.home()/'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node.exe'),shutil.which('node')]
-    for value in candidates:
-        if value and Path(value).is_file():return str(Path(value).resolve())
-    raise WorkflowError('NODE_RUNTIME_REQUIRED')
-
 def _transport(command, job_dir):
     # Never emit the key; child environment is an allowlist without Node preload/debug options.
     key=os.environ.get('FAL_KEY')
@@ -320,7 +313,7 @@ def _transport(command, job_dir):
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER,'Environment') as handle:key=winreg.QueryValueEx(handle,'FAL_KEY')[0]
         except OSError:key=None
     if not isinstance(key,str) or not key.strip():return {'state':'KEY_SETUP_REQUIRED','block_reason':'FAL_KEY_MISSING','retry_safe':True}
-    env={name:os.environ[name] for name in ('SystemRoot','WINDIR','TEMP','TMP','USERPROFILE','HOME','PATH') if name in os.environ};env['FAL_KEY']=key
+    env=transport_environment();env['FAL_KEY']=key
     try:r=subprocess.run([_node_exe(),str(SKILL_ROOT/'scripts/fal_sheet_transport.mjs'),command,'--job-dir',str(job_dir)],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,timeout=110,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     except subprocess.TimeoutExpired:raise WorkflowError('TRANSPORT_INTERRUPTED') from None
     if len(r.stdout)>65536 or len(r.stderr)>65536:raise WorkflowError('TRANSPORT_RESPONSE_INVALID')
@@ -522,6 +515,9 @@ def _load(path,*,recover_bind=False,allow_reservation_lag=False):
     if (root/'scope.sha256').read_text().strip()!=scope_sha(scope) or m.get('authorization_scope_sha256')!=scope_sha(scope) or m.get('request')!=scope.get('request') or m.get('authorization')!=scope.get('authorization') or m.get('source')!=scope.get('source') or m.get('run_id')!=scope.get('run_id'):raise WorkflowError('SCOPE_TAMPERED')
     if m.get('schema_version')!=3 or not isinstance(m.get('attempts'),list):raise WorkflowError('STATE_INVALID')
     if m.get('derivation')!=scope.get('derivation'):raise WorkflowError('SCOPE_TAMPERED')
+    if 'background_layer_scope' in m['request']:
+        from background_provider import verify_scope
+        verify_scope(m)
     if m.get('derivation') and m['request'].get('derivation_sha256')!=scope_sha(m['derivation']):raise WorkflowError('SCOPE_TAMPERED')
     if 'alignment_policy' in m['request'] and m['request']['alignment_policy']!='body_x_preserve_y_v1':raise WorkflowError('ALIGNMENT_POLICY_UNSUPPORTED')
     if 'sheet_review_policy' in m['request'] and (m['request']['route'] != 'sheet' or m['request']['sheet_review_policy'] != sheet_review.POLICY):
@@ -864,6 +860,9 @@ def export_artifacts(manifest_path, output_dir):
         return _result(path=path,manifest=m,reason=getattr(e,'code','EXPORT_FAILED'))
 
 def _prompt(q,feedback):
+    if 'background_layer_scope' in q:
+        from background_provider import prompt
+        return prompt(q)
     details=json.dumps({'action':q['action'],'orientation':q['orientation'],'description':q['description'],'correction':feedback},ensure_ascii=False)
     if q.get('requested_action'):
         details += ' Original action wording: ' + json.dumps(q['requested_action'],ensure_ascii=False)
@@ -1166,12 +1165,17 @@ def _new_attempt(path,m,feedback,correction=None):
     m.pop('visual_review',None);m.pop('consistency',None)
     a={'index':index,'feedback':feedback,'prompt':prompt,'jobs':{},'diagnoses':[],**identity};m['attempts'].append(a);_save(path,m,'GENERATING');return a
 
+def _video_input(request, prompt):
+    return {'prompt':prompt,'duration':5,'resolution':'768P','prompt_expansion_mode':'balanced',
+            'enable_safety_checker':True,'sync_mode':False,'end_image_same_as_start':request['loop']}
+
+
 def _job(path,m,a,role,source):
     q=m['request'];directory=path.parent/f'attempt-{a["index"]:02d}'/role
     if role in a['jobs']:return a['jobs'][role]
     model=CLEANUP if role=='cleanup' else H3 if q['route']=='video' else NANO
     if model==CLEANUP:inputs={'sync_mode':False}
-    elif model==H3:inputs={'prompt':a['prompt'],'duration':5,'resolution':'768P','prompt_expansion_mode':'balanced','enable_safety_checker':True,'sync_mode':False,'end_image_same_as_start':q['loop']}
+    elif model==H3:inputs=_video_input(q,a['prompt'])
     else:inputs={'prompt':a['prompt'],'resolution':'2K','aspect_ratio':'1:1' if q.get('guide_generation') else '16:9','num_images':1,'output_format':'png','limit_generations':True,'enable_web_search':False}
     remaining=round(m['authorization']['max_cost_usd']-_result(manifest=m)['spent_estimate_usd'],12)
     auth={'request_authorized':True,'scope_sha256':m['authorization_scope_sha256']}
@@ -1248,6 +1252,13 @@ def _materialize(path,m,a,job,quote,plan=None):
     _mirror_reservations(path,m,a,_task_state(path,m))
 
 
+def _deferred_cleanup(request, primary_operation_id, primary_config_sha256):
+    return dict(schema='sprite_deferred_cleanup_v1',primary_operation_id=primary_operation_id,
+                primary_config_sha256=primary_config_sha256,model=CLEANUP,input={'sync_mode':False},
+                reserved_units=1,source_from='video_sample_grid_v1' if request['route']=='video' else 'primary_raw_png',
+                source_limits=dict(mime='image/png',max_bytes=10485760,max_width=4096,max_height=4096))
+
+
 def _managed_price(path,m,a,job,transport,*,refresh=False):
     task=_task_state(path,m);task_path=m['request']['task_ref']['task_manifest'];primary=a['jobs']['primary'];is_primary=job is primary
     current=task['operations'].get(job['operation_id'])
@@ -1259,7 +1270,7 @@ def _managed_price(path,m,a,job,transport,*,refresh=False):
         response=transport('pricing',Path(primary['path']))
         if response.get('state')!='PRICED':return response
         primary_quote=_quote(Path(primary['path']),response)
-        plan=dict(schema='sprite_deferred_cleanup_v1',primary_operation_id=primary['operation_id'],primary_config_sha256=primary_quote['config_sha256'],model=CLEANUP,input={'sync_mode':False},reserved_units=1,source_from='video_sample_grid_v1' if m['request']['route']=='video' else 'primary_raw_png',source_limits=dict(mime='image/png',max_bytes=10485760,max_width=4096,max_height=4096))
+        plan=_deferred_cleanup(m['request'],primary['operation_id'],primary_quote['config_sha256'])
         directory=path.parent/f'attempt-{a["index"]:02d}'/'cleanup-plan';directory.mkdir(exist_ok=True);new_or_identical(directory/'plan.json',encoded(plan))
         response=transport('pricing-plan',directory)
         if response.get('state')!='PRICED':return response
@@ -1595,6 +1606,9 @@ def _create_run(prepared,poll,transport,*,defer_start=False):
         run_id=uuid.uuid4().hex;root=prepared['workspace']/run_id;root.mkdir(parents=True);source=root/'source.png';new_or_identical(source,prepared['payload'])
         for role, payload in prepared.get('view_inputs', {}).items():
             new_or_identical(root/('view-'+role+'.png'), payload)
+        if 'background_map_snapshot' in prepared:
+            from background_provider import MAP_SNAPSHOT
+            new_or_identical(root / MAP_SNAPSHOT, prepared['background_map_snapshot'])
         scope={'run_id':run_id,'source':{'path':str(source),'sha256':sha_file(source),'original_path':str(prepared['source'])},'request':prepared['request'],'authorization':prepared['authorization']}
         new_or_identical(root/'scope.json',encoded(scope));new_or_identical(root/'scope.sha256',(scope_sha(scope)+'\n').encode())
         m={'schema_version':3,'mode':'whole_sheet',**scope,'authorization_scope_sha256':scope_sha(scope),'attempts':[],'estimates':{'type':'conservative_operational_reservations','provider_billing_guarantee':False},'state':'INITIALIZED','artifact_paths':{},'defaults_notice':f"{prepared['request']['frames']} frame(s), {prepared['request']['frame_ms']} ms per frame, {prepared['request']['canvas'][0]} x {prepared['request']['canvas'][1]} canvas."};path=root/'run-manifest.json';atomic_json(path,m)

@@ -1,0 +1,76 @@
+{
+  "advisory": {
+    "alpha_bbox": [
+      2,
+      1,
+      8,
+      12
+    ],
+    "master": {
+      "bbox_movement": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "dominant_color_histogram_distance": 132,
+      "normalized_pixel_difference_count": 66,
+      "silhouette_intersection": 66,
+      "silhouette_union": 66
+    },
+    "measurement": {
+      "space": "normalized_canvas",
+      "status": "AVAILABLE"
+    },
+    "metric_definitions": {
+      "bbox_movement": "candidate_bbox_minus_reference_bbox_[left,top,right,bottom]",
+      "dominant_color_histogram_distance": "integer_l1_distance_over_4bit_rgb_histograms_of_visible_pixels",
+      "normalized_pixel_difference_count": "exact_rgba_pixel_mismatches_on_equal_canvas",
+      "silhouette": "alpha_gt_zero_intersection_and_union_pixel_counts"
+    },
+    "opaque_pixels": 66,
+    "previous": null,
+    "visible_pixels": 66
+  },
+  "failures": [],
+  "frame_index": 1,
+  "normalization": {
+    "alpha_bbox": [
+      2,
+      1,
+      8,
+      12
+    ],
+    "background_action": "removed-detected-exact-uniform-border",
+    "detected_background_rgb": [
+      231,
+      17,
+      199
+    ],
+    "normalized_size": [
+      10,
+      12
+    ],
+    "raw_alpha_bbox": [
+      2,
+      1,
+      8,
+      12
+    ],
+    "raw_mode": "RGB",
+    "raw_sha256": "afb8644e8ee5c609ad5659c361b7af59d87d0e4dccceea2cfd44180d31edfdeb",
+    "raw_size": [
+      10,
+      12
+    ],
+    "resample_mode": "nearest"
+  },
+  "provenance": {
+    "normalized_path": "normalized/frames/frame-01.png",
+    "normalized_sha256": "8bf7680c8e763ae317dae684e06ed2f6ff30f4762194b36b11655716a6ee5380",
+    "raw_path": "raw/frame-01/attempt-01.png",
+    "raw_sha256": "afb8644e8ee5c609ad5659c361b7af59d87d0e4dccceea2cfd44180d31edfdeb"
+  },
+  "schema_version": 1,
+  "technical_result": "PASS"
+}

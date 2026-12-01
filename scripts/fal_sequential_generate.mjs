@@ -62,7 +62,6 @@ const SAFE_REQUEST_FIELDS = new Set([
 
 const LITERAL_SEQUENTIAL_MANIFEST = {
   mode: "sequential_reconstruction",
-  project_root: "C:/UnityProjects/tower1",
   source_path: "Assets/Art/GeneratedWork/Enemies/Ogro/Walk/source/Ogre_Walk_S_Base.png",
   entity: "ogre",
   action: "walk",
@@ -283,10 +282,22 @@ function sameJsonValue(left, right) {
 
 
 function validateManifest(manifest) {
-  if (!isObject(manifest) || !sameJsonValue(manifest, LITERAL_SEQUENTIAL_MANIFEST)) {
+  if (!isObject(manifest)) throw blocked("INVALID_MANIFEST");
+  const { project_root: declared, ...contract } = manifest;
+  if (!sameJsonValue(contract, LITERAL_SEQUENTIAL_MANIFEST) || !isAbsoluteProject(declared)) {
     throw blocked("INVALID_MANIFEST");
   }
+  const authorized = process.env.TOWER_SPRITE_PROJECT_ROOT;
+  if (!isAbsoluteProject(authorized)) throw blocked("PROJECT_ROOT_REQUIRED");
+  const approvedRoot = canonicalExistingDirectory(authorized, "INVALID_MANIFEST");
+  const declaredRoot = canonicalExistingDirectory(declared, "INVALID_MANIFEST");
+  if (!samePath(approvedRoot.canonical, declaredRoot.canonical)) throw blocked("INVALID_MANIFEST");
   return manifest;
+}
+
+function isAbsoluteProject(value) {
+  return typeof value === "string" && path.isAbsolute(value)
+    && (process.platform !== "win32" || path.parse(value).root.length > 1);
 }
 
 

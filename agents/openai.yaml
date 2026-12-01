@@ -1,7 +1,7 @@
 interface:
   display_name: "Tower Sprite Pipeline"
-  short_description: "Build and review directional sprite sheets and GIFs"
-  default_prompt: "Use $tower-sprite-pipeline with my character PNG to plan the requested action and view, then produce a reviewed sprite sheet and GIF."
+  short_description: "Create and animate layered game maps or character sprites"
+  default_prompt: "Use $tower-sprite-pipeline to animate a layered map with wind, directional currents, foreground depth and optional wildlife appropriate to its habitat, or animate an isolated character in the requested action and direction."
 
 policy:
   allow_implicit_invocation: true

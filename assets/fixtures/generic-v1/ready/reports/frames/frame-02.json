@@ -1,0 +1,87 @@
+{
+  "advisory": {
+    "alpha_bbox": [
+      3,
+      2,
+      9,
+      18
+    ],
+    "master": {
+      "bbox_movement": [
+        2,
+        2,
+        -2,
+        0
+      ],
+      "dominant_color_histogram_distance": 276,
+      "normalized_pixel_difference_count": 180,
+      "silhouette_intersection": 96,
+      "silhouette_union": 180
+    },
+    "measurement": {
+      "space": "normalized_canvas",
+      "status": "AVAILABLE"
+    },
+    "metric_definitions": {
+      "bbox_movement": "candidate_bbox_minus_reference_bbox_[left,top,right,bottom]",
+      "dominant_color_histogram_distance": "integer_l1_distance_over_4bit_rgb_histograms_of_visible_pixels",
+      "normalized_pixel_difference_count": "exact_rgba_pixel_mismatches_on_equal_canvas",
+      "silhouette": "alpha_gt_zero_intersection_and_union_pixel_counts"
+    },
+    "opaque_pixels": 96,
+    "previous": {
+      "bbox_movement": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "dominant_color_histogram_distance": 192,
+      "normalized_pixel_difference_count": 96,
+      "silhouette_intersection": 96,
+      "silhouette_union": 96
+    },
+    "visible_pixels": 96
+  },
+  "failures": [],
+  "frame_index": 2,
+  "normalization": {
+    "alpha_bbox": [
+      3,
+      2,
+      9,
+      18
+    ],
+    "background_action": "removed-detected-exact-uniform-border",
+    "detected_background_rgb": [
+      231,
+      17,
+      199
+    ],
+    "normalized_size": [
+      12,
+      18
+    ],
+    "raw_alpha_bbox": [
+      3,
+      2,
+      9,
+      18
+    ],
+    "raw_mode": "RGB",
+    "raw_sha256": "0504f298ff53e5b9b6274ed7a03b2b0d4fc92bfe42b749ec7d2329abcf1c9505",
+    "raw_size": [
+      12,
+      18
+    ],
+    "resample_mode": "nearest"
+  },
+  "provenance": {
+    "normalized_path": "normalized/frames/frame-02.png",
+    "normalized_sha256": "613b8348c4a317e7d7c7919b7c07ea0bcb0e0b15b0f393ef7120ef950e530ccc",
+    "raw_path": "raw/frame-02/attempt-01.png",
+    "raw_sha256": "0504f298ff53e5b9b6274ed7a03b2b0d4fc92bfe42b749ec7d2329abcf1c9505"
+  },
+  "schema_version": 1,
+  "technical_result": "PASS"
+}

@@ -1,6 +1,6 @@
 # Tower Sprite Pipeline
 
-Turn one isolated character PNG and a short action request into sprite frames, a horizontal PNG sheet and a timed GIF. This Codex skill plans the clips, tracks a shared FAL budget and guides a frame-by-frame review. You can also plan a request and try the exporter entirely offline.
+Turn a character PNG into a timed sprite sheet, or a still game map into a looping GIF with editable layers. The map workflow lets you direct wind and water and place actors behind foreground scenery. Character clips have a shared FAL budget and frame-by-frame review. You can rebuild the examples locally.
 
 [Español](README.es.md) · [Installation](docs/INSTALL.md) · [Examples](examples/README.md) · [Coverage](docs/STATUS.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md)
 
@@ -9,6 +9,14 @@ Turn one isolated character PNG and a short action request into sprite frames, a
 Animate sprites, make games or write Python? Play one clip and tell us which frames you would compare to check the weight of a step, a weapon grip or the impact of a bite. Ideas in English and Spanish are welcome. [Watch the GIFs](#reviewed-animations) · [Share an idea](https://github.com/brayan-carlo/tower-sprite-pipeline/discussions/3)
 
 To contribute code or try an installation, pick an open task you can reproduce without FAL. [Open tasks](https://github.com/brayan-carlo/tower-sprite-pipeline/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22help%20wanted%22) · [How to submit a change](CONTRIBUTING.md)
+
+## Animate a game map
+
+Start with a flat PNG or JPEG, or describe a new map in Codex. Mark the route of a river, choose the wind direction and decide where a character passes behind scenery. Wildlife encounters can play on their own clock. The export contains a looping GIF, transparent layers and a scene manifest with positions, timing and depth.
+
+![An eight-second beacon loop at a lunar outpost](assets/examples/puesto-lunar/ambiente.gif)
+
+Try the lunar outpost locally with Python, Pillow, NumPy and FFmpeg. The editable example includes a foreground railing you can test with a passing character. [Build the map](docs/LIVING-MAPS.md) · [Inspect the recipe](assets/examples/puesto-lunar/receta.json)
 
 ## Try it with a character
 

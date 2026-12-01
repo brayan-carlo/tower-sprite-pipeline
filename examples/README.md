@@ -20,6 +20,10 @@ The [English](../README.md) and [Spanish](../README.es.md) project pages play th
 
 The starting artwork faces left. The guides show the requested right-facing view. Keep those files distinct when comparing hands, equipment scale, or anatomical landmarks.
 
+## Layered map example
+
+The lunar outpost includes a still image, editable layer sources, a recipe and an eight-second GIF. Run its map renderer from the repository root. [Watch the map](../assets/examples/puesto-lunar/ambiente.gif) · [Rebuild the loop and game layers](../docs/LIVING-MAPS.md)
+
 ## Reproduce the examples locally
 
 From the repository root, use Python 3.12 and the Pillow version in [requirements.txt](../requirements.txt).

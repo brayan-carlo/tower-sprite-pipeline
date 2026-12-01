@@ -48,7 +48,6 @@ REQUIRED_FIELDS = frozenset(
 
 EXPECTED_FIELDS = {
     "mode": "sequential_reconstruction",
-    "project_root": "C:/UnityProjects/tower1",
     "source_path": "Assets/Art/GeneratedWork/Enemies/Ogro/Walk/source/Ogre_Walk_S_Base.png",
     "entity": "ogre",
     "action": "walk",
@@ -2332,6 +2331,18 @@ def validate_manifest(path: Path) -> dict:
     for field in sorted(REQUIRED_FIELDS):
         if field not in manifest:
             raise PipelineBlocked(f"MISSING_FIELD:{field}")
+
+    if not isinstance(manifest["project_root"], str) or not Path(manifest["project_root"]).is_absolute():
+        raise PipelineBlocked("INCOMPATIBLE_FIELD:project_root")
+    authorized = os.environ.get("TOWER_SPRITE_PROJECT_ROOT")
+    if not authorized or not Path(authorized).is_absolute():
+        raise PipelineBlocked("PROJECT_ROOT_REQUIRED")
+    try:
+        project = Path(manifest["project_root"])
+        if not project.is_dir() or not project.samefile(authorized):
+            raise PipelineBlocked("INCOMPATIBLE_FIELD:project_root")
+    except (OSError, ValueError) as error:
+        raise PipelineBlocked("INCOMPATIBLE_FIELD:project_root") from error
 
     for field, expected in EXPECTED_FIELDS.items():
         if not _matches_expected(manifest[field], expected):

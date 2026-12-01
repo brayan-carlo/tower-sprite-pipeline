@@ -49,9 +49,11 @@ present; malformed entries fail QA rather than being ignored.
 
 ## Increment A offline commands (deterministic-only)
 
+Copy `assets/pilots/ogre_walk_s.json` into the job directory, set `project_root` in the copy to the absolute project directory containing its relative `source_path`, and assign that copy's path to `$manifest`.
+
 ```powershell
-& $python scripts/sprite_pipeline.py prepare --manifest assets/pilots/ogre_walk_s.json --workspace-root $externalRoot --run-id $runId
-& $python scripts/sprite_pipeline.py run-offline --manifest assets/pilots/ogre_walk_s.json --rig-manifest $rigCopy --guide-fixture $fixture --workspace-root $externalRoot --run-id $runId
+& $python scripts/sprite_pipeline.py prepare --manifest $manifest --workspace-root $externalRoot --run-id $runId
+& $python scripts/sprite_pipeline.py run-offline --manifest $manifest --rig-manifest $rigCopy --guide-fixture $fixture --workspace-root $externalRoot --run-id $runId
 & $python scripts/sprite_pipeline.py resume --run-manifest $runManifest
 ```
 

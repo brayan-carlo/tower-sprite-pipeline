@@ -1,0 +1,86 @@
+{
+  "authorization": {
+    "authorized_at": "2026-09-05T02:26:25.388126Z",
+    "authorized_budget_usd": "0.30",
+    "contract_sha256": "adddace9675a3fcdb48ebdd3f5fd09f55902aa143f50bbcbf5cb462b92791531",
+    "max_budget_usd": "0.30",
+    "planned_requests": 3,
+    "status": "AUTHORIZED",
+    "worst_case_usd": "0.30"
+  },
+  "mode": "generic_sequential",
+  "movement_plan": [
+    {
+      "body_motion": "pose-1",
+      "frame_index": 1,
+      "phase": "phase-1"
+    },
+    {
+      "body_motion": "pose-2",
+      "frame_index": 2,
+      "phase": "phase-2"
+    },
+    {
+      "body_motion": "pose-3",
+      "frame_index": 3,
+      "phase": "phase-3"
+    }
+  ],
+  "output": {
+    "anchor": "bottom-center",
+    "background": "transparent",
+    "height": 18,
+    "resample_mode": "nearest",
+    "width": 12
+  },
+  "provider": {
+    "model": "fal-ai/nano-banana-2/edit",
+    "name": "fal.ai",
+    "pricing": {
+      "base_unit_price_usd": "0.10",
+      "currency": "USD",
+      "effective_unit_price_usd": "0.10",
+      "resolution": "0.5K",
+      "resolution_multiplier": "1",
+      "source_url": "https://fal.ai/models/fal-ai/nano-banana-2/edit",
+      "unit": "image",
+      "verified_at": "2026-09-05T02:26:25.023713+00:00"
+    }
+  },
+  "qa": {
+    "human_review_required": true,
+    "machine_ceiling": "READY_FOR_VISUAL_REVIEW",
+    "technical_required": true
+  },
+  "request": {
+    "animation": "walk",
+    "direction": "south",
+    "frame_count": 3
+  },
+  "schema_version": 1,
+  "source": {
+    "alpha_bbox": [
+      1,
+      0,
+      11,
+      18
+    ],
+    "background_action": "preserved-alpha",
+    "byte_length": 89,
+    "normalized_path": "input/source/master.png",
+    "normalized_sha256": "7b4cc590eb7fd0aca4e99a33a841f5be4f471338cbc08f2681e7539eaec5cc19",
+    "normalized_size": [
+      12,
+      18
+    ],
+    "original_filename": "source.png",
+    "original_mode": "RGBA",
+    "original_path": "input/source/original.png",
+    "original_size": [
+      8,
+      8
+    ],
+    "resample_mode": "nearest",
+    "sha256": "cb63b525421d1a45cfdb817c7cc720d302fbf75d3b8f1c69d21db14921056479"
+  }
+}

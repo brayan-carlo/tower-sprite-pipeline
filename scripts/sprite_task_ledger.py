@@ -1713,9 +1713,16 @@ def _apply_core(state, kind, payload):
             _fail('RAW_REVIEW_POLICY_REQUIRED')
         if 'raw_review_policy' in payload:
             if (descriptor['route'], payload['raw_review_policy']) not in (
-                    ('video', 'lateral_action_v1'), ('video', _VIEW_POLICY), ('sheet', 'opaque_sheet_v1')):
+                    ('video', 'lateral_action_v1'), ('video', _VIEW_POLICY),
+                    ('video', 'background_layer_motion_v1'), ('sheet', 'opaque_sheet_v1')):
                 _fail('TASK_POLICY_UNSUPPORTED')
             attempt['raw_review_policy'] = payload['raw_review_policy']
+        layer_scope = state['targets'][run['target_id']]['requirements'].get('background_layer_scope')
+        layer_generation = layer_scope and operation_kind == 'provider_animation'
+        if bool(layer_generation) != (attempt.get('raw_review_policy') == 'background_layer_motion_v1'):
+            _fail('RAW_REVIEW_POLICY_REQUIRED')
+        if layer_generation and (limit != 1 or correction is not None):
+            _fail('TASK_POLICY_UNSUPPORTED')
         if descriptor['route'] == 'regional_video_inpaint_v1':
             attempt.update(regional_plan_sha256=regional_commitment, scope_sha256=run['scope_sha256'])
         if _seedream_descriptor(descriptor):

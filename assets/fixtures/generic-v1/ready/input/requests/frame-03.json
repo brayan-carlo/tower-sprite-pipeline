@@ -1,0 +1,24 @@
+{
+  "frame_index": 3,
+  "instructions": {
+    "animation": "walk",
+    "background": "solid uniform run chroma, no shadow, no gradient",
+    "body_motion": "pose-3",
+    "direction": "south",
+    "framing": "one complete character, bottom-center grounded, no crop",
+    "identity": "preserve the same character, face, proportions, clothing, equipment, palette and art style",
+    "phase": "phase-3"
+  },
+  "model": "fal-ai/nano-banana-2/edit",
+  "references": [
+    {
+      "path": "input/source/master.png",
+      "role": "master"
+    },
+    {
+      "path": "normalized/frames/frame-02.png",
+      "role": "previous_accepted"
+    }
+  ],
+  "request_fingerprint": "39ea368563ee5d3b581aa84bff042c096c88425b2799d2eaf8a49e8cec7dd294"
+}

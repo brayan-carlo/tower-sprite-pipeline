@@ -1,0 +1,172 @@
+{
+  "artifacts": {
+    "contact_sheet": {
+      "dimensions": [
+        36,
+        18
+      ],
+      "mode": "RGBA",
+      "path": "previews/contact-sheet.png",
+      "sha256": "265779b3a545e385a0fdef7535f6c164fd95ebb9375fab5199340b913499dd5d"
+    },
+    "loop_gif": {
+      "dimensions": [
+        12,
+        18
+      ],
+      "duration_ms": 100,
+      "frame_count": 3,
+      "path": "previews/loop.gif",
+      "sha256": "bb2a1b1192bdfe84a4bc832a1b8d4e4b76471b36a520d570ea8a2a6e4284996b"
+    },
+    "sprite_sheet": {
+      "dimensions": [
+        36,
+        18
+      ],
+      "mode": "RGBA",
+      "path": "normalized/sprite-sheet.png",
+      "sha256": "265779b3a545e385a0fdef7535f6c164fd95ebb9375fab5199340b913499dd5d"
+    }
+  },
+  "authorization": {
+    "authorized_budget_usd": "0.30",
+    "contract_sha256": "adddace9675a3fcdb48ebdd3f5fd09f55902aa143f50bbcbf5cb462b92791531",
+    "max_budget_usd": "0.30",
+    "planned_requests": 3,
+    "worst_case_usd": "0.30"
+  },
+  "frames": [
+    {
+      "dimensions": [
+        12,
+        18
+      ],
+      "frame_index": 1,
+      "mode": "RGBA",
+      "path": "normalized/frames/frame-01.png",
+      "sha256": "0db852c5b094862cf8d7d5a39d8b40ad85a06743616f70108d2a23bb88bc09ac"
+    },
+    {
+      "dimensions": [
+        12,
+        18
+      ],
+      "frame_index": 2,
+      "mode": "RGBA",
+      "path": "normalized/frames/frame-02.png",
+      "sha256": "613b8348c4a317e7d7c7919b7c07ea0bcb0e0b15b0f393ef7120ef950e530ccc"
+    },
+    {
+      "dimensions": [
+        12,
+        18
+      ],
+      "frame_index": 3,
+      "mode": "RGBA",
+      "path": "normalized/frames/frame-03.png",
+      "sha256": "a7c92a6a128b38ba993b70cffff5aff41164c173d67b4426becd24a098d3f024"
+    }
+  ],
+  "movement_plan_sha256": "a8f534eea71d910afbbb278d1a758b14d0aceee5b7d317314b3641d3e1825a21",
+  "output": {
+    "anchor": "bottom-center",
+    "background": "transparent",
+    "height": 18,
+    "resample_mode": "nearest",
+    "width": 12
+  },
+  "provider": {
+    "model": "fal-ai/nano-banana-2/edit",
+    "name": "fal.ai",
+    "pricing": {
+      "base_unit_price_usd": "0.10",
+      "currency": "USD",
+      "effective_unit_price_usd": "0.10",
+      "resolution": "0.5K",
+      "resolution_multiplier": "1",
+      "source_url": "https://fal.ai/models/fal-ai/nano-banana-2/edit",
+      "unit": "image",
+      "verified_at": "2026-09-05T02:26:25.023713+00:00"
+    }
+  },
+  "request": {
+    "animation": "walk",
+    "direction": "south",
+    "frame_count": 3
+  },
+  "requests": [
+    {
+      "attempt": 1,
+      "estimated_cost_usd": "0.10",
+      "frame_index": 1,
+      "model": "fal-ai/nano-banana-2/edit",
+      "raw_sha256": "4e162bc5a20a2ca33f75664018d34a8b6d6b8fa79638a0da4e17ed31ce25eeb9",
+      "references": [
+        {
+          "path": "input/source/master.png",
+          "role": "master",
+          "sha256": "7b4cc590eb7fd0aca4e99a33a841f5be4f471338cbc08f2681e7539eaec5cc19"
+        }
+      ],
+      "request_content_sha256": "11bce699c9ca64e058b025d542de1621312a39683d12c9af41f791f9139de46e",
+      "request_id": "request-1",
+      "result_path": "raw/frame-01/attempt-01.png",
+      "status": "COMPLETED"
+    },
+    {
+      "attempt": 1,
+      "estimated_cost_usd": "0.10",
+      "frame_index": 2,
+      "model": "fal-ai/nano-banana-2/edit",
+      "raw_sha256": "0504f298ff53e5b9b6274ed7a03b2b0d4fc92bfe42b749ec7d2329abcf1c9505",
+      "references": [
+        {
+          "path": "input/source/master.png",
+          "role": "master",
+          "sha256": "7b4cc590eb7fd0aca4e99a33a841f5be4f471338cbc08f2681e7539eaec5cc19"
+        },
+        {
+          "path": "normalized/frames/frame-01.png",
+          "role": "previous_accepted",
+          "sha256": "0db852c5b094862cf8d7d5a39d8b40ad85a06743616f70108d2a23bb88bc09ac"
+        }
+      ],
+      "request_content_sha256": "5f6bf00ae24888f351d780593df99f1bba880436cd2f1061a86ffb9a742f1e95",
+      "request_id": "request-2",
+      "result_path": "raw/frame-02/attempt-01.png",
+      "status": "COMPLETED"
+    },
+    {
+      "attempt": 1,
+      "estimated_cost_usd": "0.10",
+      "frame_index": 3,
+      "model": "fal-ai/nano-banana-2/edit",
+      "raw_sha256": "157d305d339885f7c09742f001fdc311e06c42eaf8265736e9e65ded6845bafd",
+      "references": [
+        {
+          "path": "input/source/master.png",
+          "role": "master",
+          "sha256": "7b4cc590eb7fd0aca4e99a33a841f5be4f471338cbc08f2681e7539eaec5cc19"
+        },
+        {
+          "path": "normalized/frames/frame-02.png",
+          "role": "previous_accepted",
+          "sha256": "613b8348c4a317e7d7c7919b7c07ea0bcb0e0b15b0f393ef7120ef950e530ccc"
+        }
+      ],
+      "request_content_sha256": "a1c853b0f5149dd6823a7c6576204fc259b290a5c4175c63a3d37fed359bc3e4",
+      "request_id": "request-3",
+      "result_path": "raw/frame-03/attempt-01.png",
+      "status": "COMPLETED"
+    }
+  ],
+  "schema_version": 1,
+  "source": {
+    "normalized_path": "input/source/master.png",
+    "normalized_sha256": "7b4cc590eb7fd0aca4e99a33a841f5be4f471338cbc08f2681e7539eaec5cc19",
+    "original_filename": "source.png",
+    "original_path": "input/source/original.png",
+    "original_sha256": "cb63b525421d1a45cfdb817c7cc720d302fbf75d3b8f1c69d21db14921056479"
+  }
+}

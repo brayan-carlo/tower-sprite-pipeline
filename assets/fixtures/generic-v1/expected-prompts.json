@@ -1,0 +1,12 @@
+{
+  "partial": {
+    "frame-01": "Redraw image 1 as the same character running east at left-foot contact; preserve face, proportions, clothing, equipment, palette and art style; show one complete bottom-center character on the declared solid chroma background.",
+    "frame-02": "Redraw image 1 (master) and image 2 (previous accepted frame) as the same character running east at right-foot contact; preserve face, proportions, clothing, equipment, palette and art style; show one complete bottom-center character on the declared solid chroma background."
+  },
+  "ready": {
+    "frame-01": "Redraw image 1 as the same character walk south at phase-1; preserve face, proportions, clothing, equipment, palette and art style; show one complete bottom-center character on the declared solid chroma background.",
+    "frame-02": "Redraw image 1 (master) and image 2 (previous accepted frame) as the same character walk south at phase-2; preserve face, proportions, clothing, equipment, palette and art style; show one complete bottom-center character on the declared solid chroma background.",
+    "frame-03": "Redraw image 1 (master) and image 2 (previous accepted frame) as the same character walk south at phase-3; preserve face, proportions, clothing, equipment, palette and art style; show one complete bottom-center character on the declared solid chroma background."
+  },
+  "schema_version": 1
+}

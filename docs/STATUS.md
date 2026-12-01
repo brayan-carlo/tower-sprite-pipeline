@@ -11,6 +11,10 @@ The 30 November 2026 release adds camera-relative views, action-specific review,
 | Local repairs | There are workflows for rigid equipment and bounded appearance repairs. Review compares protected pixels, source style and the existing motion. | A flattened grip, hidden limb or foreshortened weapon can require an angle-specific reference. |
 | Gallery | Four reviewed MIT clips ship with their exact native GIFs and lossless sheets. The two walks include their source PNGs and right-facing guides. The game-size previews rebuild offline. | They demonstrate the exporter. A provider success rate needs separate trials. |
 
+## Animated map coverage
+
+The map workflow accepts a still PNG or JPEG and a reviewed recipe. It supports downstream paths, shared wind with material-specific responses, luminous species, depth-sorted foregrounds and optional wildlife encounters. The lunar outpost demonstrates a pulsing beacon and a foreground railing. Each new scene still needs review of its masks, directions and loop at game size. [Runnable example](LIVING-MAPS.md) · [Environment and encounters](../references/environmental-coherence.md)
+
 ## What has been seen in motion
 
 The earlier four-character exercise recorded 11 approved deliveries out of 12. The golem run was the unresolved case in that exercise. Later development reviews included the zombie's side walk and turn, front walk and attack, plus the back-walk loop and the wolf's frontal bite as game-size review cases. These observations describe individual clips. The gallery publishes the two approved right walks, the zombie's frontal sword attack with its local face correction, and the wolf's frontal bite. Other development assets and run history stay outside the public copy.
