@@ -18,6 +18,8 @@ Empieza con un PNG o JPEG, o pide un mapa nuevo indicando el estilo. Puedes marc
 
 Puedes reconstruir el puesto lunar con Python, Pillow, NumPy y FFmpeg. El ejemplo incluye una baranda para probar el paso de un personaje por detrás y a través de los huecos. [Reconstruir el mapa](docs/LIVING-MAPS.md) · [Ver la receta](assets/examples/puesto-lunar/receta.json)
 
+Mira otros tres mapas animados en ciclos de ocho segundos. [Canal del molino](media/mapas-con-vida/canal-del-molino-con-vida.gif) · [Jardín de esporas](media/mapas-con-vida/jardin-de-esporas-con-vida.gif) · [Paso de las linternas](media/mapas-con-vida/paso-de-las-linternas-con-vida.gif)
+
 ## Cómo pedir una animación
 
 Adjunta el PNG en Codex e indica la acción y la vista. Prueba con alguno de estos pedidos.

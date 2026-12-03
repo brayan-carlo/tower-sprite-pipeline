@@ -18,6 +18,8 @@ Start with a flat PNG or JPEG, or describe a new map in Codex. Mark the route of
 
 Try the lunar outpost locally with Python, Pillow, NumPy and FFmpeg. The editable example includes a foreground railing you can test with a passing character. [Build the map](docs/LIVING-MAPS.md) · [Inspect the recipe](assets/examples/puesto-lunar/receta.json)
 
+Watch three more eight-second map loops. [Mill canal](media/mapas-con-vida/canal-del-molino-con-vida.gif) · [Spore garden](media/mapas-con-vida/jardin-de-esporas-con-vida.gif) · [Lantern pass](media/mapas-con-vida/paso-de-las-linternas-con-vida.gif)
+
 ## Try it with a character
 
 Attach your PNG in Codex and describe the action and view. Here are three requests you can try.
