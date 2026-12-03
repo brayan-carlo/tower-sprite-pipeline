@@ -3,7 +3,6 @@ import hashlib
 import copy
 from datetime import datetime,timedelta,timezone
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -18,9 +17,9 @@ import generic_sprite_workflow as workflow
 import sprite_task_ledger as ledger
 from sheet_workflow_state import encoded, sha_file
 from sheet_workflow_state import WorkflowError
+from sprite_runtime import resolve_node, transport_environment
 from test_sheet_workflow import sheet, Provider
 
-NODE = Path.home()/'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node.exe'
 TRANSPORT = Path(__file__).with_name('fal_sheet_transport.mjs').resolve().as_uri()
 
 def history_fixture(root, source, *, action='walk', target_id='character', descriptor=None,
@@ -128,9 +127,7 @@ class ManagedWorkflowTests(unittest.TestCase):
 
     def transport(self,command,job):
         self.scene_path.write_bytes(encoded(self.scene))
-        env={k:os.environ[k] for k in ('SystemRoot','WINDIR','USERPROFILE','HOME','HOMEDRIVE','HOMEPATH','TEMP','TMP') if k in os.environ}
-        env['PYTHONDONTWRITEBYTECODE']='1'
-        child=subprocess.run([str(NODE),'--input-type=module','-e',NETWORK,TRANSPORT,command,str(job),str(self.scene_path)],capture_output=True,env=env,timeout=30)
+        child=subprocess.run([resolve_node(),'--input-type=module','-e',NETWORK,TRANSPORT,command,str(job),str(self.scene_path)],capture_output=True,env=transport_environment(),timeout=30)
         self.assertEqual(child.returncode,0,child.stderr.decode(errors='replace'))
         return json.loads(child.stdout)
 
@@ -646,8 +643,8 @@ class ManagedWorkflowTests(unittest.TestCase):
             return self.transport(command,job)
         result=workflow.generate(self.options,transport=before_execute);job=self.read(result)['attempts'][0]['jobs']['primary']
         self.scene['pending']=True;self.scene_path.write_bytes(encoded(self.scene))
-        env={k:os.environ[k] for k in ('SystemRoot','WINDIR','USERPROFILE','HOME','HOMEDRIVE','HOMEPATH','TEMP','TMP') if k in os.environ};env['PYTHONDONTWRITEBYTECODE']='1'
-        args=[str(NODE),'--input-type=module','-e',NETWORK,TRANSPORT,'execute',job['path'],str(self.scene_path)]
+        env=transport_environment()
+        args=[resolve_node(),'--input-type=module','-e',NETWORK,TRANSPORT,'execute',job['path'],str(self.scene_path)]
         children=[subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env) for _ in range(2)]
         responses=[]
         for child in children:
@@ -744,8 +741,8 @@ class ManagedWorkflowTests(unittest.TestCase):
         result=workflow.generate(self.options,transport=before_execute);job=self.read(result)['attempts'][0]['jobs']['primary']
         entered=self.root/'post-entered';release=self.root/'post-release'
         self.scene.update(pending=True,post_barrier={'entered':str(entered),'release':str(release)})
-        self.scene_path.write_bytes(encoded(self.scene));env={k:os.environ[k] for k in ('SystemRoot','WINDIR','USERPROFILE','HOME','HOMEDRIVE','HOMEPATH','TEMP','TMP') if k in os.environ};env['PYTHONDONTWRITEBYTECODE']='1'
-        args=[str(NODE),'--input-type=module','-e',NETWORK,TRANSPORT,'execute',job['path'],str(self.scene_path)]
+        self.scene_path.write_bytes(encoded(self.scene));env=transport_environment()
+        args=[resolve_node(),'--input-type=module','-e',NETWORK,TRANSPORT,'execute',job['path'],str(self.scene_path)]
         child=subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env)
         try:
             deadline=time.monotonic()+10

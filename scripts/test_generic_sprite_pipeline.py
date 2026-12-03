@@ -52,10 +52,7 @@ JSON_FILES = {
     "reports/manifest.json",
     "reports/run_manifest.json",
 }
-C2_V1_BASELINE = (
-    Path(__file__).resolve().parents[3]
-    / "work/tower-sprite-pipeline/generic-png-sprite-generator-20260902/evidence/correction-c2-v1-baseline"
-)
+C2_V1_BASELINE = Path(__file__).resolve().parents[1] / "assets/fixtures/generic-v1"
 
 REQUEST_KEYS = {
     "frame_index",
@@ -176,6 +173,8 @@ class PipelineTests(unittest.TestCase):
         self.workspace.mkdir(parents=True, exist_ok=True)
         run_dir = self.workspace / run_id
         shutil.copytree(source, run_dir)
+        # The pending run has an empty preview directory, which Git cannot store.
+        (run_dir / "previews").mkdir(exist_ok=True)
         return run_dir, run_dir / "reports/run_manifest.json"
 
     @staticmethod

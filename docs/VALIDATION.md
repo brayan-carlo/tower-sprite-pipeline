@@ -2,6 +2,19 @@
 
 The 30 November 2026 publication was exercised on Windows. The gallery and planner run locally. No FAL request or recharge was made for these checks.
 
+## Animated map checks on Windows
+
+The lunar outpost rebuilt on Windows with Python 3.12.14, Pillow 12.3.0, NumPy 2.5.5 and FFmpeg. The 256 × 144 GIF decoded to 100 frames of 80 ms, and all frames matched the published preview. Only 49 beacon pixels changed during the cycle. A sample actor disappeared behind a solid part of the railing, remained visible through a gap and crossed in front when its foot position passed the railing’s ground line. The four original sprite previews also rebuilt and their 32 poses matched their sheets.
+
+The map regression suite passed 92 tests. It covers currents, wind, luminous species, depth, encounters, export and provider accounting using simulated responses. Run it from the repository root with the Python dependencies and FFmpeg installed. Node.js 22 or newer is used by the provider tests. [Rebuild the map](LIVING-MAPS.md)
+
+```sh
+python -B -m unittest discover -s scripts -p "test_background_*.py"
+python -B examples/build.py --check
+```
+
+The figures below describe the tagged November release.
+
 | Check | Result |
 | --- | --- |
 | Selected Python regression suite, 33 modules | 749 tests, 723 passed, 26 skipped, zero failures or errors |

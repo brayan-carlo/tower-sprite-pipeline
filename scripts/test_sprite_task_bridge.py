@@ -16,6 +16,7 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sprite_task_ledger as ledger
 from sheet_workflow_state import encoded, new_or_identical, run_lock, scope_sha
+from sprite_runtime import resolve_node, transport_environment
 try:
     import sprite_task_bridge as bridge
 except ImportError:
@@ -162,9 +163,9 @@ class BridgeTests(unittest.TestCase):
             self.config_edit(config)
         self.write(directory / 'config.json', config)
         # Actual Node numeric/stringification semantics, not a Python imitation.
-        node = Path.home() / '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node.exe'
         code = "const fs=require('fs'),c=require('crypto');const s=x=>Array.isArray(x)?x.map(s):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,s(x[k])])):x;const bytes=JSON.stringify(s(JSON.parse(fs.readFileSync(0,'utf8'))),null,2)+'\\n';process.stdout.write(c.createHash('sha256').update(bytes).digest('hex'));"
-        child = subprocess.run([str(node), '-e', code], input=encoded(config), capture_output=True, timeout=10)
+        child = subprocess.run([resolve_node(), '-e', code], input=encoded(config),
+                               capture_output=True, env=transport_environment(), timeout=10)
         self.assertEqual(0, child.returncode, child.stderr)
         node_sha = child.stdout.decode()
         file_sha = digest((directory / 'config.json').read_bytes())

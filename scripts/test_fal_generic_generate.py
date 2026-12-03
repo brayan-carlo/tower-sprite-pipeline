@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 import generic_sprite_contract as contract
 import generic_sprite_pipeline as pipeline
+from sprite_runtime import resolve_node
 
 
 MODEL = "fal-ai/nano-banana-2/edit"
@@ -33,15 +34,7 @@ PRICING_CORPUS = (
     Path(__file__).resolve().parent.parent
     / "assets/fixtures/generic-pricing-conformance.json"
 )
-C2_V1_BASELINE = (
-    Path(__file__).resolve().parents[3]
-    / "work/tower-sprite-pipeline/generic-png-sprite-generator-20260902/evidence/correction-c2-v1-baseline"
-)
-C4_REAL_SDK_RUNTIME = (
-    Path(__file__).resolve().parents[3]
-    / "work/tower-sprite-pipeline/generic-png-sprite-generator-20260902"
-    / "runtimes/fal-1.10.1-20260904"
-)
+C2_V1_BASELINE = Path(__file__).resolve().parent.parent / "assets/fixtures/generic-v1"
 REQUEST_RECORD_BASE_KEYS = {
     "frame_index",
     "attempt",
@@ -55,19 +48,12 @@ REQUEST_RECORD_BASE_KEYS = {
 }
 
 
-def required_external_file(name: str) -> Path:
-    value = os.environ.get(name)
-    if not value:
-        raise RuntimeError(f"{name}_REQUIRED")
-    return Path(value).resolve(strict=True)
-
-
 class FalGenericTransportTests(unittest.TestCase):
     SCRIPT = Path(__file__).resolve().parent / "fal_generic_generate.mjs"
 
     def setUp(self) -> None:
-        self.node = required_external_file("TOWER_SPRITE_NODE_EXE")
-        self.python = required_external_file("TOWER_SPRITE_PYTHON_EXE")
+        self.node = Path(resolve_node())
+        self.python = Path(os.environ.get("TOWER_SPRITE_PYTHON_EXE") or sys.executable)
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
@@ -378,6 +364,8 @@ class FalGenericTransportTests(unittest.TestCase):
         destination_root.mkdir()
         run_dir = destination_root / "generic-run"
         shutil.copytree(fixture, run_dir)
+        # The pending run has an empty preview directory, which Git cannot store.
+        (run_dir / "previews").mkdir(exist_ok=True)
         pricing = destination_root / "pricing.json"
         shutil.copy2(C2_V1_BASELINE / "pricing.json", pricing)
         return (
@@ -435,11 +423,12 @@ class FalGenericTransportTests(unittest.TestCase):
         }
 
     def real_sdk_adapter(self) -> tuple[Path, Path, dict[str, str]]:
-        sdk = C4_REAL_SDK_RUNTIME / "node_modules/@fal-ai/client"
+        sdk_root = Path(os.environ.get("TOWER_SPRITE_TEST_SDK_ROOT") or self.SCRIPT.parent.parent)
+        sdk = sdk_root / "node_modules/@fal-ai/client"
         package = self.read_json(sdk / "package.json")
         self.assertEqual("1.10.1", package["version"])
         before = self.tree_hashes(sdk)
-        staging = Path(tempfile.mkdtemp(prefix="c4-adapter-", dir=C4_REAL_SDK_RUNTIME))
+        staging = Path(tempfile.mkdtemp(prefix="c4-adapter-", dir=sdk_root))
         self.addCleanup(shutil.rmtree, staging, True)
         adapter = staging / self.SCRIPT.name
         adapter.write_bytes(self.SCRIPT.read_bytes())
@@ -614,7 +603,7 @@ class FalGenericTransportTests(unittest.TestCase):
             ["pricing", "--source", PRICING_URL, "--output", str(output)],
             expected_code=expected_code,
             extra_environment={
-                "NODE_OPTIONS": f"--require={preload}",
+                "NODE_OPTIONS": f'--require="{preload.as_posix()}"',
                 "FAKE_PRICING_EVENTS": str(events),
                 "FAKE_PRICING_LOG": str(log),
             },
@@ -831,7 +820,7 @@ class FalGenericTransportTests(unittest.TestCase):
             ["pricing", "--source", PRICING_URL, "--output", str(output)],
             expected_code=0,
             extra_environment={
-                "NODE_OPTIONS": f"--require={preload}",
+                "NODE_OPTIONS": f'--require="{preload.as_posix()}"',
                 "FAKE_PRICING_FETCH_LOG": str(fetch_log),
             },
         )
@@ -1317,7 +1306,7 @@ class FalGenericTransportTests(unittest.TestCase):
             cwd=self.root,
             env={
                 **self.environment(),
-                "NODE_OPTIONS": f"--require={preload}",
+                "NODE_OPTIONS": f'--require="{preload.as_posix()}"',
                 "TOWER_SPRITE_ATOMIC_TEST_SIGNAL": str(signal),
                 "TOWER_SPRITE_ATOMIC_TEST_OPERATION": "new",
             },
@@ -1905,7 +1894,7 @@ class FalGenericTransportTests(unittest.TestCase):
         environment = self.environment()
         environment.update(
             {
-                "NODE_OPTIONS": f"--require={preload}",
+                "NODE_OPTIONS": f'--require="{preload.as_posix()}"',
                 "C4_HTTP_LOG": str(http_log),
             }
         )
@@ -1978,7 +1967,7 @@ class FalGenericTransportTests(unittest.TestCase):
         environment = self.environment()
         environment.update(
             {
-                "NODE_OPTIONS": f"--require={preload}",
+                "NODE_OPTIONS": f'--require="{preload.as_posix()}"',
                 "C4_HTTP_LOG": str(http_log),
                 "C4_HTTP_MODE": "resume",
                 "C4_RESULT_URI": self.png_uri,

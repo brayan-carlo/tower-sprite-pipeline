@@ -15,6 +15,7 @@ from PIL import Image
 from sheet_workflow_state import encoded, scope_sha, sha_file, WorkflowError
 import sprite_task_ledger as ledger
 import sheet_video
+from sprite_runtime import transport_environment
 try:
     import regional_video_workflow as regional
 except ImportError:
@@ -464,7 +465,7 @@ const options={key:'fake-local-only',fetchImpl:async(url,init)=>{
  throw Error('Unmocked network: '+u);
 }};
 if(x.diagnostic_bridge)options.taskBridge=async(command,payload)=>{
- const env={};for(const k of ['SystemRoot','WINDIR','USERPROFILE','HOME','HOMEDRIVE','HOMEPATH','TEMP','TMP'])if(process.env[k]!==undefined)env[k]=process.env[k];env.PYTHONDONTWRITEBYTECODE='1';
+ const env={TOWER_SPRITE_NODE_EXE:process.execPath};for(const k of ['SystemRoot','WINDIR','USERPROFILE','HOME','HOMEDRIVE','HOMEPATH','TEMP','TMP','TOWER_SPRITE_FFMPEG_EXE'])if(process.env[k]!==undefined)env[k]=process.env[k];env.PYTHONDONTWRITEBYTECODE='1';
  const start=Date.now();const p=spawnSync(x.python,['-B',x.bridge,command],{input:JSON.stringify(payload),encoding:'utf8',env,shell:false,windowsHide:true,timeout:x.diagnostic_timeout_ms,maxBuffer:65536});
  bridges.push({command,elapsed_ms:Date.now()-start,status:p.status,signal:p.signal,error:p.error?.code??null,stderr:p.stderr,stdout:p.stdout});
  if(p.error || p.signal || ![0,2].includes(p.status))return {state:'BLOCKED',block_reason:'TASK_BRIDGE_FAILED'};
@@ -472,7 +473,7 @@ if(x.diagnostic_bridge)options.taskBridge=async(command,payload)=>{
 };
 const result=await runCommand(x.command,x.job,options);process.stdout.write(JSON.stringify({result,posts,gets,bridges}));
 """
-        env={k:os.environ[k] for k in ('SystemRoot','WINDIR','USERPROFILE','HOME','HOMEDRIVE','HOMEPATH','TEMP','TMP','PATH') if k in os.environ}
+        env=transport_environment()
         proc=subprocess.run([generic._node_exe(),'--input-type=module','-e',script],input=encoded(data),stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,timeout=180,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
         self.assertEqual(0,proc.returncode,proc.stderr.decode('utf-8','replace'));out=json.loads(proc.stdout)
         self.transport_calls.append(dict(command=command,role=role,**out))

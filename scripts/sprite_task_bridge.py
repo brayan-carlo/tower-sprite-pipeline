@@ -259,6 +259,9 @@ def _context(message):
             or manifest.get('mode') != 'whole_sheet' or scope['run_id'] != root.name):
         _fail('TASK_SCOPE_MISMATCH')
     request = scope['request']
+    if 'background_layer_scope' in request:
+        from background_provider import verify_scope
+        verify_scope(manifest)
     ref = request.get('task_ref')
     if ref is None:
         _fail('TASK_CONTEXT_REQUIRED')
@@ -355,6 +358,11 @@ def _context(message):
     single_pose = request['action'] == 'view_guide' and request.get('guide_generation') == 'single_pose_v1'
     if role == 'primary' and route == 'sheet' and config['input'].get('aspect_ratio') != ('1:1' if single_pose else '16:9'):
         _fail('TASK_SCOPE_MISMATCH')
+    if role == 'primary' and 'background_layer_scope' in request:
+        from background_provider import prompt
+        from generic_sprite_workflow import _video_input
+        if config['input'] != _video_input(request, prompt(request)):
+            _fail('TASK_SCOPE_MISMATCH')
     if guided:
         from sprite_view_guides import verify_prepared
         verify_prepared(root, attempt, request, pixel_art=request['pixel_art'])

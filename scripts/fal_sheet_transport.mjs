@@ -1828,11 +1828,47 @@ function createClaim(context, receiptSha256) {
   }
 }
 
+function* hostExecutables(names) {
+  for (const directory of (process.env.PATH ?? "").split(path.delimiter)) {
+    if (!path.isAbsolute(directory)) continue;
+    for (const name of names) {
+      const candidate = path.join(directory, name);
+      try {
+        if (fs.statSync(candidate).isFile()) yield candidate;
+      } catch { /* Missing or inaccessible PATH entry. */ }
+    }
+  }
+}
+
+function bridgePython() {
+  const windows = process.platform === "win32";
+  const names = windows ? ["python.exe", "python3.exe"] : ["python3", "python"];
+  const pythonName = windows ? /^python3?\.exe$/i : /^python(?:3(?:\.\d+)?t?)?$/i;
+  const configured = process.env.TOWER_SPRITE_PYTHON_EXE;
+  const candidates = configured !== undefined ? [configured] : [...hostExecutables(names)];
+  if (configured === undefined && windows) {
+    candidates.push(path.join(os.homedir(), ".cache", "codex-runtimes", "codex-primary-runtime", "dependencies", "python", "python.exe"));
+  }
+  for (const candidate of candidates) {
+    if (!path.isAbsolute(candidate) || !pythonName.test(path.basename(candidate))) continue;
+    if (windows && candidate.slice(path.parse(candidate).root.length).includes(":")) continue;
+    try {
+      // Unix venv launchers are commonly symlinks. Check the physical binary but
+      // invoke its venv path so Python finds the correct pyvenv.cfg and packages.
+      const binary = windows ? candidate : fs.realpathSync.native(candidate);
+      if (!pythonName.test(path.basename(binary))) continue;
+      regularBytes(binary, "RUNTIME_REQUIRED", 100 * 1024 * 1024);
+      fs.accessSync(candidate, fs.constants.X_OK);
+      return candidate;
+    } catch { /* Keep looking only among the host-selected candidates. */ }
+  }
+  throw failure("RUNTIME_REQUIRED");
+}
+
 function fixedTaskBridge(command, payload) {
-  const runtime = path.join(os.homedir(), ".cache", "codex-runtimes", "codex-primary-runtime", "dependencies", "python", "python.exe");
+  const runtime = bridgePython();
   const script = fileURLToPath(new URL("./sprite_task_bridge.py", import.meta.url));
   try {
-    regularBytes(runtime, "RUNTIME_REQUIRED", 100 * 1024 * 1024);
     regularBytes(script, "RUNTIME_REQUIRED", MAX_JSON_BYTES);
   } catch { throw failure("RUNTIME_REQUIRED"); }
   const env = {};
@@ -1840,12 +1876,19 @@ function fixedTaskBridge(command, payload) {
     if (typeof process.env[name] === "string") env[name] = process.env[name];
   }
   env.PYTHONDONTWRITEBYTECODE = "1";
+  env.TOWER_SPRITE_NODE_EXE = process.execPath;
+  const ffmpeg = process.env.TOWER_SPRITE_FFMPEG_EXE
+    ?? hostExecutables([process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg"]).next().value;
+  if (ffmpeg !== undefined) {
+    if (!path.isAbsolute(ffmpeg)) throw failure("RUNTIME_REQUIRED");
+    env.TOWER_SPRITE_FFMPEG_EXE = ffmpeg;
+  }
   const input = JSON.stringify(payload);
   if (Buffer.byteLength(input) > 65536) throw failure("TASK_BRIDGE_INVALID");
   let result;
   try {
-    result = spawnSync(runtime, ["-B", script, command], {
-      input, encoding: "utf8", env, shell: false, windowsHide: true, timeout: 15000, maxBuffer: 65536,
+    result = spawnSync(runtime, ["-E", "-s", "-B", "-X", "utf8", script, command], {
+      input, encoding: "utf8", cwd: path.dirname(script), env, shell: false, windowsHide: true, timeout: 15000, maxBuffer: 65536,
     });
   } catch { throw failure("TASK_BRIDGE_FAILED"); }
   if (result.error || result.signal || ![0, 2].includes(result.status)

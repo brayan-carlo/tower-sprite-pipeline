@@ -2340,6 +2340,65 @@ class EndpointLedgerTests(unittest.TestCase):
         self.assertIsNone(ledger.check_history_context(task,'stone_golem-run',descriptor))
         self.assertEqual(bundle,json.loads((Path(task).parent/'events'/'00000001.json').read_text('utf-8'))['payload']['bundle'])
 
+    def test_synthetic_history_replay_preserves_exact_finances_and_is_idempotent(self):
+        # Evidence paths are opaque historical labels. This spelling is absolute on POSIX and Windows.
+        def evidence(name):
+            return [dict(path='//example.invalid/sprite-history/' + name, sha256=Q)]
+
+        bundle = self.history_bundle()
+        bundle['coverage']['evidence'] = evidence('inventory.json')
+        reservation = bundle['reservations'].pop()
+        provider = bundle['attempts'].pop()
+        for review in provider['reviews']:
+            review['evidence'] = evidence(review['stage'] + '.json')
+
+        mechanisms = [provider['mechanism']]
+        for model in ('fal-ai/wan-motion', 'fal-ai/vidu/q2/reference-to-video',
+                      'fal-ai/veo3.1/first-last-frame-to-video', 'fal-ai/kling-video/v3/pro/image-to-video'):
+            mechanisms.append(dict(origin='fal', route='video', model=model, conditioning=None,
+                                   resolution='legacy_unsupported', current_descriptor=None))
+        for index in range(81):
+            target = 'wolf' if index % 2 else 'golem'
+            import_id = f'reservation-{index}'
+            amount = '0.35' if index < 80 else '0.092'
+            bundle['reservations'].append(dict(
+                reservation, import_id=import_id, target_id=target, amount_usd=amount,
+                provider_request_id=f'synthetic-request-{index}',
+            ))
+            bundle['attempts'].append(dict(
+                provider, history_id=f'generation-{index}', target_id=target,
+                run_id='synthetic-generations', attempt_index=index + 1,
+                mechanism=mechanisms[index % len(mechanisms)],
+                reservation_ids=[import_id], evidence=evidence(f'generation-{index}.json'),
+            ))
+
+        alignment = self.descriptor('body_x_alignment')
+        mechanism = dict(origin='local', route=alignment['route'], model=alignment['model'],
+                         conditioning=alignment['conditioning'], resolution='current_descriptor',
+                         current_descriptor=alignment)
+        for index, parent in enumerate(bundle['attempts'][:34]):
+            bundle['attempts'].append(dict(
+                provider, history_id=f'alignment-{index}', target_id=parent['target_id'],
+                run_id='synthetic-alignments', attempt_index=index + 1, source_history_id=parent['history_id'],
+                kind='local_derivation', mechanism=mechanism, cost_basis='local_no_new_reservation',
+                reservation_ids=[], reviews=[], evidence=evidence(f'alignment-{index}.json'),
+            ))
+
+        self.assertEqual('35519385aa7fda9afa0241b0a137f5fcf88d4f84cc42bfbe912ef049885813af', self.digest(bundle))
+        self.history_task(bundle, cap='29.232')
+        ledger.import_task_history(self.manifest, bundle)
+        first = ledger.inspect_task(self.manifest)
+        self.assertEqual(115, first['historical_attempt_count'])
+        self.assertEqual(81, len(first['imports']))
+        self.assertEqual('28.092', first['reserved_total_usd'])
+        self.assertEqual('29.232', first['cap_usd'])
+        self.assertEqual('1.14', first['available_estimate_usd'])
+        ledger.import_task_history(self.manifest, bundle)
+        self.assertEqual(first['sequence'], ledger.inspect_task(self.manifest)['sequence'])
+        self.assertIsNone(ledger.check_history_context(self.manifest, 'golem', self.endpoint_descriptor()))
+        event = Path(self.manifest).parent / 'events' / '00000001.json'
+        self.assertEqual(bundle, json.loads(event.read_text('utf-8'))['payload']['bundle'])
+
 
     def test_gate_revocation_current_pass_dependency_and_terminal_final_review(self):
         ctx=self.setup_endpoint();self.advance_pair(ctx);self.submit(ctx,'video_ab');self.gate(ctx,'ab_ready')

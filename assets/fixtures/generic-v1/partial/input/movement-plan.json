@@ -1,0 +1,12 @@
+[
+  {
+    "body_motion": "left foot planted forward, right leg trailing",
+    "frame_index": 1,
+    "phase": "left-foot contact"
+  },
+  {
+    "body_motion": "right foot planted forward, left leg trailing",
+    "frame_index": 2,
+    "phase": "right-foot contact"
+  }
+]

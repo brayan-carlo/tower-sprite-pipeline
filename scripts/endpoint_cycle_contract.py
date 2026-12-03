@@ -18,7 +18,6 @@ from pathlib import Path
 import re
 import subprocess
 import struct
-import sys
 import tempfile
 import uuid
 import warnings
@@ -29,6 +28,7 @@ import sheet_images as codec
 import sprite_task_ledger as ledger
 from sheet_video import resolve_ffmpeg
 from sheet_workflow_state import WorkflowError, atomic_json, encoded, new_or_identical, read_json, run_lock, scope_sha, sha_file
+from sprite_runtime import resolve_node
 
 ROLES = ('pose_edit', 'video_ab', 'video_ba', 'cleanup')
 STAGES = ('input_ready', 'pair_ready', 'ab_ready', 'cycle_ready')
@@ -58,9 +58,8 @@ def model_for(context,role):
 
 
 def decoder_capabilities():
-    """Observe only the installed fixed runtime; config cannot select a decoder."""
-    fixed=Path.home()/'.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe'
-    if (Path(sys.executable).resolve()!=fixed.resolve() or not features.check_codec('jpg') or ImageFile.LOAD_TRUNCATED_IMAGES
+    """Observe the running interpreter's codecs; a manifest cannot select a decoder."""
+    if (not features.check_codec('jpg') or ImageFile.LOAD_TRUNCATED_IMAGES
             or not callable(getattr(Image.core,'jpeg_decoder',None)) or not callable(getattr(Image.core,'zip_decoder',None))):
         fail('SEEDREAM_DECODER_UNAVAILABLE')
     jpeg=features.version_codec('jpg')
@@ -240,8 +239,7 @@ def node_config_sha(config):
 
 
 def node_local(command,value):
-    executable=Path.home()/'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node.exe'
-    if not executable.is_file():fail('NODE_RUNTIME_REQUIRED')
+    executable=resolve_node()
     # Constant code and import only. No manifest-provided executable/commands,
     # preload hooks, credentials or network calls enter this subprocess.
     script="""import fs from 'node:fs';import{createHash}from'node:crypto';

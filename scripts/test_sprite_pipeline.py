@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -14,25 +15,14 @@ from PIL import Image, ImageDraw
 
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(SKILL_ROOT / "scripts"))
+from sprite_runtime import resolve_node
+
+
 PIPELINE = SKILL_ROOT / "scripts" / "sprite_pipeline.py"
 FAL_ADAPTER = SKILL_ROOT / "scripts" / "fal_generate.mjs"
-PYTHON = Path(os.environ.get("TOWER_SPRITE_PYTHON", os.sys.executable))
-
-
-def _resolve_node():
-    configured = os.environ.get("TOWER_SPRITE_NODE")
-    if configured:
-        return configured
-    on_path = shutil.which("node")
-    if on_path:
-        return on_path
-    bundled = Path(os.sys.executable).resolve().parent.parent / "node" / "bin" / "node.exe"
-    if bundled.is_file():
-        return str(bundled)
-    raise RuntimeError("Node.js not found; set TOWER_SPRITE_NODE to a real executable")
-
-
-NODE = _resolve_node()
+PYTHON = Path(os.environ.get("TOWER_SPRITE_PYTHON", sys.executable))
+NODE = resolve_node()
 
 
 class SpritePipelineTests(unittest.TestCase):
@@ -150,7 +140,7 @@ class SpritePipelineTests(unittest.TestCase):
         return payload, process
 
     def _pipeline(self, *args, expected_code=0):
-        return self._run_json([str(PYTHON), str(PIPELINE), *map(str, args)], expected_code)
+        return self._run_json([str(PYTHON), "-B", str(PIPELINE), *map(str, args)], expected_code)
 
     def _run_offline(self, run_id):
         payload, process = self._pipeline(
@@ -176,6 +166,18 @@ class SpritePipelineTests(unittest.TestCase):
         self.assertEqual("BLOCKED", payload["state"])
         self.assertIn("anchor", payload["errors"][0])
         self.assertEqual([], list(self.workspace.iterdir()))
+
+    def test_shipped_pilot_can_be_bound_to_a_temporary_project(self):
+        template = SKILL_ROOT / "assets/pilots/ogre_walk_s.json"
+        unbound, _ = self._pipeline("validate", "--manifest", template, expected_code=2)
+        self.assertIn("project_root", " ".join(unbound["errors"]))
+        manifest = json.loads(template.read_text(encoding="utf-8"))
+        manifest["project_root"] = str(self.project)
+        supplied = self.project / manifest["source_path"]
+        supplied.parent.mkdir(parents=True)
+        shutil.copyfile(self.source, supplied)
+        validated, _ = self._pipeline("validate", "--manifest", self._write_manifest(manifest))
+        self.assertEqual("VALID", validated["state"])
 
     def test_missing_source_blocks_before_workspace_creation(self):
         self.source.unlink()
@@ -267,6 +269,18 @@ class SpritePipelineTests(unittest.TestCase):
             "reports/qa_report.json",
         ]
         self.assertTrue(all((run_dir / relative).is_file() for relative in required))
+
+    def test_prepared_run_reports_node_from_the_configured_executable(self):
+        environment = {**os.environ, "PATH": "", "TOWER_SPRITE_NODE": "", "TOWER_SPRITE_NODE_EXE": str(NODE)}
+        run_id = "20260817-120004-ogre-walk-s"
+        self._run_json(
+            [str(PYTHON), "-B", str(PIPELINE), "prepare", "--manifest", str(self.manifest_path),
+             "--workspace-root", str(self.workspace), "--run-id", run_id],
+            env=environment,
+        )
+        run = json.loads((self.workspace / run_id / "reports/run_manifest.json").read_text(encoding="utf-8"))
+        version = subprocess.check_output([str(NODE), "--version"], text=True).strip()
+        self.assertEqual(version, run["runtime_versions"]["node"])
 
     def test_sheet_has_six_exact_rgba_cells(self):
         _, _, run_dir = self._run_offline("20260817-120005-ogre-walk-s")

@@ -21,13 +21,7 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sequential_reconstruction as seq
-
-
-def required_external_file(environment_name: str) -> Path:
-    value = os.environ.get(environment_name)
-    if not value:
-        raise RuntimeError(f"{environment_name}_REQUIRED")
-    return Path(value).resolve(strict=True)
+from sprite_runtime import resolve_node
 
 
 def sha256(path):
@@ -155,6 +149,13 @@ class SequentialManifestTests(unittest.TestCase):
             / "ogre_walk_s_8f.json"
         )
         self.manifest = self.load_pilot()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.project = Path(directory.name).resolve()
+        self.manifest["project_root"] = str(self.project)
+        environment = patch.dict(os.environ, {"TOWER_SPRITE_PROJECT_ROOT": str(self.project)})
+        environment.start()
+        self.addCleanup(environment.stop)
 
     def load_pilot(self):
         return json.loads(self.pilot_path.read_text(encoding="utf-8"))
@@ -172,7 +173,7 @@ class SequentialManifestTests(unittest.TestCase):
         return self.write_manifest(manifest)
 
     def test_manifest_accepts_only_the_approved_sequential_contract(self):
-        validated = seq.validate_manifest(self.pilot_path)
+        validated = seq.validate_manifest(self.write_manifest(self.manifest))
 
         self.assertEqual("sequential_reconstruction", validated["mode"])
         self.assertEqual(
@@ -189,6 +190,16 @@ class SequentialManifestTests(unittest.TestCase):
         self.assertFalse(validated["root_motion"])
         self.assertEqual(8, len(validated["poses"]))
         self.assertEqual(24, validated["qa"]["chroma_rgb_distance_max"])
+
+    def test_an_absolute_manifest_cannot_authorize_its_own_project(self):
+        path = self.write_manifest(self.manifest)
+        with patch.dict(os.environ, {"TOWER_SPRITE_PROJECT_ROOT": ""}):
+            with self.assertRaisesRegex(seq.PipelineBlocked, "PROJECT_ROOT_REQUIRED"):
+                seq.validate_manifest(path)
+
+    def test_template_requires_an_explicit_project(self):
+        with self.assertRaisesRegex(seq.PipelineBlocked, "INCOMPATIBLE_FIELD:project_root"):
+            seq.validate_manifest(self.pilot_path)
 
     def test_manifest_rejects_missing_security_or_spend_field(self):
         for field in (
@@ -217,7 +228,8 @@ class SequentialManifestTests(unittest.TestCase):
 
     def test_manifest_rejects_incompatible_project_routes(self):
         for field, value in (
-            ("project_root", "C:/UnityProjects/other"),
+            ("project_root", str(self.project.parent)),
+            ("project_root", "."),
             ("source_path", "Assets/Art/GeneratedWork/Enemies/Ogro/Walk/source/Other.png"),
         ):
             with self.subTest(field=field):
@@ -259,9 +271,7 @@ class WorkspacePreparationTests(unittest.TestCase):
         self.manifest["project_root"] = str(self.project_root)
         self.source_path = self.project_root / self.manifest["source_path"]
         self.source_path.parent.mkdir(parents=True)
-        shutil.copy2(
-            required_external_file("TOWER_SPRITE_ORIGINAL_MASTER"), self.source_path
-        )
+        foot_fixture().save(self.source_path)
         self.external_root = Path(self.temporary_directory.name) / "external-runs"
         self.run_id = "20260818-010000-ogre-walk-s-8f"
 
@@ -896,7 +906,8 @@ class AcceptedFrameOrchestrationTests(unittest.TestCase):
                 "max_fallback_submits": 2,
             }
         )
-        project = Path("C:/UnityProjects/tower1").resolve()
+        project = Path(self.temporary_directory.name).resolve() / "project"
+        project.mkdir()
         marker = {
             "format": "tower-sprite-pipeline-prepared-run-v1",
             "project_root": str(project),
@@ -933,10 +944,11 @@ class AcceptedFrameOrchestrationTests(unittest.TestCase):
             "last_accepted_frame": 0,
         }
         self.run_manifest_path = self.run_dir / "reports/run_manifest.json"
-        self.pilot_path = (
-            Path(__file__).resolve().parents[1]
-            / "assets/pilots/ogre_walk_s_8f.json"
-        )
+        template = Path(__file__).resolve().parents[1] / "assets/pilots/ogre_walk_s_8f.json"
+        pilot = json.loads(template.read_text(encoding="utf-8"))
+        pilot["project_root"] = str(project)
+        self.pilot_path = project.parent / "pilot.json"
+        self.pilot_path.write_text(json.dumps(pilot), encoding="utf-8")
         self._persist_run()
 
     def _save_reference(self, relative, image):
@@ -1001,7 +1013,7 @@ class AcceptedFrameOrchestrationTests(unittest.TestCase):
             capture_output=True,
             text=True,
             check=False,
-            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "TOWER_SPRITE_PROJECT_ROOT": pilot["project_root"]},
         )
         self.assertEqual(expected_code, completed.returncode, completed.stderr)
         return json.loads(completed.stdout)
@@ -2007,7 +2019,7 @@ class SequentialTransportTests(unittest.TestCase):
     _USE_PERSISTED_RUN = object()
 
     def setUp(self):
-        self.node = required_external_file("TOWER_SPRITE_NODE_EXE")
+        self.node = resolve_node()
         temporary_directory = tempfile.TemporaryDirectory()
         self.addCleanup(temporary_directory.cleanup)
         self.temp_root = Path(temporary_directory.name).resolve()
@@ -2016,13 +2028,13 @@ class SequentialTransportTests(unittest.TestCase):
             / "assets/pilots/ogre_walk_s_8f.json"
         )
         self.manifest = json.loads(self.pilot_path.read_text(encoding="utf-8"))
+        self.authorized_project = self.temp_root / "authorized-project"
+        self.authorized_project.mkdir()
+        self.manifest["project_root"] = str(self.authorized_project)
         self.test_project_root = self.temp_root / "project"
         self.test_source_path = self.test_project_root / self.manifest["source_path"]
         self.test_source_path.parent.mkdir(parents=True)
-        shutil.copy2(
-            required_external_file("TOWER_SPRITE_ORIGINAL_MASTER"),
-            self.test_source_path,
-        )
+        foot_fixture().save(self.test_source_path)
         self.manifest_path = self.temp_root / "manifest.json"
         self.pricing_path = self.temp_root / "pricing.json"
         self.request_path = self.temp_root / "request.json"
@@ -2346,6 +2358,7 @@ class SequentialTransportTests(unittest.TestCase):
         node_env="test",
         include_client_module=True,
         test_project_root=_USE_PERSISTED_RUN,
+        authorized_project=_USE_PERSISTED_RUN,
         fake_root=_USE_PERSISTED_RUN,
         client_module=_USE_PERSISTED_RUN,
     ):
@@ -2366,6 +2379,12 @@ class SequentialTransportTests(unittest.TestCase):
         self.action_path.unlink(missing_ok=True)
         environment = os.environ.copy()
         environment["PYTHONDONTWRITEBYTECODE"] = "1"
+        if authorized_project is None:
+            environment.pop("TOWER_SPRITE_PROJECT_ROOT", None)
+        else:
+            environment["TOWER_SPRITE_PROJECT_ROOT"] = str(
+                self.authorized_project if authorized_project is self._USE_PERSISTED_RUN else authorized_project
+            )
         if fake_root is self._USE_PERSISTED_RUN:
             environment["FAKE_ROOT"] = str(self.temp_root)
         elif fake_root is None:
@@ -2752,6 +2771,41 @@ class SequentialTransportTests(unittest.TestCase):
         result = self.assert_preflight_blocked(test_project_root=None)
 
         self.assertEqual("WORKSPACE_CONFINEMENT_FAILED", result.payload["reason"])
+
+    def test_transport_requires_the_independently_bound_project(self):
+        for authorized, reason in ((None, "PROJECT_ROOT_REQUIRED"), (self.test_project_root, "INVALID_MANIFEST")):
+            with self.subTest(authorized=authorized):
+                result = self.assert_preflight_blocked(authorized_project=authorized)
+                self.assertEqual(reason, result.payload["reason"])
+
+    def test_production_confinement_accepts_a_bound_project_outside_the_installation(self):
+        self.manifest["project_root"] = str(self.test_project_root)
+        self.manifest_path.write_text(json.dumps(self.manifest), encoding="utf-8")
+        environment = {**os.environ, "TOWER_SPRITE_PROJECT_ROOT": str(self.test_project_root)}
+        cli = [sys.executable, "-B", str(Path(seq.__file__).resolve())]
+        prepared = subprocess.run(
+            [*cli, "prepare", "--manifest", str(self.manifest_path),
+             "--workspace-root", str(self.workspace_root), "--run-id", "portable-pilot"],
+            cwd=self.temp_root, env=environment, capture_output=True, text=True, check=True,
+        )
+        self.run_manifest_path = Path(json.loads(prepared.stdout)["run_manifest"])
+        self.run_dir = self.run_manifest_path.parent.parent
+        request_path = self.run_dir / "input/references/first.json"
+        subprocess.run(
+            [*cli, "next-request", "--manifest", str(self.manifest_path), "--run-manifest",
+             str(self.run_manifest_path), "--request-output", str(request_path)],
+            cwd=self.temp_root, env=environment, capture_output=True, text=True, check=True,
+        )
+        result = self.run_transport(
+            authorized_project=self.test_project_root, test_project_root=None,
+            request=json.loads(request_path.read_text(encoding="utf-8")),
+            fake_events=[
+                {"op": "submit", "value": {"request_id": "portable-test"}},
+                {"op": "status", "value": {"status": "IN_PROGRESS"}},
+            ],
+        )
+        self.assertEqual("REQUEST_PENDING", result.payload["reason"])
+        self.assertEqual("portable-test", result.run["requests"][0]["request_id"])
 
     def test_transport_counts_all_primary_submits_toward_the_global_cap(self):
         run = copy.deepcopy(self.initial_run)

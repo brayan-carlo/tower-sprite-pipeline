@@ -1,6 +1,6 @@
 # Tower Sprite Pipeline
 
-Convierte un PNG de personaje y un pedido breve en cuadros individuales, una hoja PNG horizontal y un GIF con la cadencia elegida. La skill de Codex planifica los clips, controla el presupuesto compartido de FAL y guía la revisión cuadro a cuadro. Puedes probar el planificador y la exportación en local.
+Convierte un PNG de personaje en una hoja de sprites animados o una imagen de mapa en un GIF en bucle con capas editables. Puedes elegir hacia dónde van el viento y el agua, y qué objetos tapan al personaje. Para los sprites, la skill controla el presupuesto de FAL y guía la revisión cuadro a cuadro. Puedes reconstruir los ejemplos en local.
 
 [English](README.md) · [Instalación](docs/INSTALL.md) · [Ejemplos](examples/README.md) · [Cobertura](docs/STATUS.md) · [Roadmap](ROADMAP.md) · [Contribuciones](CONTRIBUTING.md)
 
@@ -9,6 +9,14 @@ Convierte un PNG de personaje y un pedido breve en cuadros individuales, una hoj
 ¿Sabes de animación, haces juegos o escribes Python? Reproduce un GIF y cuéntanos qué cuadros compararías para comprobar el peso de un paso, el agarre de un arma o el impacto de una mordida. Puedes aportar en español o inglés. [Ver los GIF](#animaciones-revisadas) · [Proponer una idea](https://github.com/brayan-carlo/tower-sprite-pipeline/discussions/3)
 
 Para contribuir con código o probar la instalación, elige una tarea que puedas reproducir sin FAL. [Tareas abiertas](https://github.com/brayan-carlo/tower-sprite-pipeline/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22help%20wanted%22) · [Cómo enviar un cambio](CONTRIBUTING.md)
+
+## Animar un mapa de juego
+
+Empieza con un PNG o JPEG, o pide un mapa nuevo indicando el estilo. Puedes marcar por dónde corre un río, elegir la dirección del viento y decidir qué objetos tapan a los personajes al pasar. Los encuentros de fauna tienen su propio reloj. La entrega incluye un GIF en bucle, capas transparentes y un manifiesto con sus posiciones, tiempos y profundidad.
+
+![La baliza del puesto lunar completa un ciclo de ocho segundos](assets/examples/puesto-lunar/ambiente.gif)
+
+Puedes reconstruir el puesto lunar con Python, Pillow, NumPy y FFmpeg. El ejemplo incluye una baranda para probar el paso de un personaje por detrás y a través de los huecos. [Reconstruir el mapa](docs/LIVING-MAPS.md) · [Ver la receta](assets/examples/puesto-lunar/receta.json)
 
 ## Cómo pedir una animación
 

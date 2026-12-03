@@ -37,13 +37,13 @@ All new v3 scopes preserve the cells' shared origin and one common scale (`groun
 
 Run the facade with Python 3.12-compatible `Pillow`; use Node 22 or newer for its native-fetch transport. The video route also requires external FFmpeg. Discover available runtimes on the user's machine and pass `--ffmpeg-exe` only when discovery does not already find the correct binary. Dependency discovery and selection are agent tasks; do not make the user choose executables. Do not install a dependency inside the active skill directory.
 
-Use Python with `-B` and set `PYTHONDONTWRITEBYTECODE=1`. Run examples from the skill root after replacing paths with actual resolved absolute paths:
+Use Python with `-B` and set `PYTHONDONTWRITEBYTECODE=1`. Run the examples from the skill root. Set the variables from the source, the managed task and the manifest returned by the command.
 
 ```powershell
-& $pythonExe -B scripts/generic_sprite_workflow.py generate --source 'C:/path/character.png' --action 'caminar' --orientation 'izquierda' --task-manifest 'C:/actual/task/task.json' --target-id 'actual-target'
-& $pythonExe -B scripts/generic_sprite_workflow.py resume --run-manifest 'C:/external/run/run-manifest.json' --poll-seconds 45
-& $pythonExe -B scripts/generic_sprite_workflow.py inspect --run-manifest 'C:/external/run/run-manifest.json'
-& $pythonExe -B scripts/generic_sprite_workflow.py revise --run-manifest 'C:/external/run/run-manifest.json' --feedback 'La pierna cercana debe avanzar en el contacto opuesto.' --correction-file 'C:/actual/correction.json' --poll-seconds 45
+& $pythonExe -B scripts/generic_sprite_workflow.py generate --source $sourcePath --action 'caminar' --orientation 'izquierda' --task-manifest $taskManifest --target-id $targetId
+& $pythonExe -B scripts/generic_sprite_workflow.py resume --run-manifest $runManifest --poll-seconds 45
+& $pythonExe -B scripts/generic_sprite_workflow.py inspect --run-manifest $runManifest
+& $pythonExe -B scripts/generic_sprite_workflow.py revise --run-manifest $runManifest --feedback 'La pierna cercana debe avanzar en el contacto opuesto.' --correction-file $correctionFile --poll-seconds 45
 ```
 
 The public commands are `generate`, `resume`, `inspect`, `revise`, `select-frames`, `review-raw`, `review` and `export`. `inspect` is read-only. New public generation requires `--task-manifest`. Supply `--target-id` when the task contains multiple compatible targets. Use the command's `--help` for timing, canvas, strategy, budget and cycle overrides. See [lateral action review](lateral-action-review.md) for `--subject-file` and phase selection. Managed revision uses the structured correction in the shared-budget reference. Legacy feedback-only revisions retain their original contract.
@@ -145,8 +145,8 @@ Use the actual flagged frame numbers; use an empty list when none. Names of anat
 When a particular failed check concerns exclusively X position or alpha residue, use the optional strict `repairable_defects` contract in [task-budget-and-corrections.md](task-budget-and-corrections.md). Classification applies only to that check; retain every other failure. Do not classify a framing/background check that mixes repairable and nonrepairable defects, attest to facts contradicted by other findings, or edit a prior terminal rejection. A later validated reject can revoke a managed PASS; keep all receipts. A managed delivery also needs effective PASS with no unresolved inherited defects; artifact snapshots alone cannot override those live review gates.
 
 ```powershell
-& $pythonExe -B scripts/generic_sprite_workflow.py review --run-manifest 'C:/actual/run/run-manifest.json' --review-file 'C:/actual/review.json'
-& $pythonExe -B scripts/generic_sprite_workflow.py export --run-manifest 'C:/actual/run/run-manifest.json' --output-dir 'C:/actual/delivery'
+& $pythonExe -B scripts/generic_sprite_workflow.py review --run-manifest $runManifest --review-file $reviewFile
+& $pythonExe -B scripts/generic_sprite_workflow.py export --run-manifest $runManifest --output-dir $deliveryDir
 ```
 
 `review` and `export` are offline. A recorded reject returns `VISUAL_REJECTED` and exit code 2; the rejection was persisted. A confirmed rejection cannot become a pass on the same unchanged attempt: correct the assets in a new authorized revision. `export` requires `READY_FOR_DELIVERY`, verifies the review and files again, and rejects output conflicts. Do not bypass a rejection by copying or assembling a different set outside this gate. Corrective transformations also need a fresh artifact-bound review before final delivery.

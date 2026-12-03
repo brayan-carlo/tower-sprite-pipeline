@@ -153,7 +153,7 @@ def context(manifest, attempt):
                 selection_grid=str(directory / "sample-grid.png") if directory else None,
                 proposal_issue=attempt.get("sample_proposal_issue"), phases=[p["id"] for p in profile["phases"]],
                 checks=[c["id"] for c in profile["checks"]], scale_anchors=profile["subject"]["scale_anchors"])
-    if profile["schema"] == "directional_action_v1":
+    if profile["schema"] in ("directional_action_v1", "background_layer_motion_v1"):
         evidence["check_descriptions"] = {c["id"]: c["description"] for c in profile["checks"]}
         evidence["phase_descriptions"] = {p["id"]: p["description"] for p in profile["phases"]}
         if profile["action"] == "walk_turn":

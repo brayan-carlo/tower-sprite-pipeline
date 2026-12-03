@@ -1,0 +1,49 @@
+{
+  "artifacts": {
+    "evaluation": {
+      "failure": null,
+      "frame_index": 1,
+      "normalized_path": "normalized/frames/frame-01.png",
+      "normalized_sha256": "8bf7680c8e763ae317dae684e06ed2f6ff30f4762194b36b11655716a6ee5380",
+      "raw_path": "raw/frame-01/attempt-01.png",
+      "raw_sha256": "afb8644e8ee5c609ad5659c361b7af59d87d0e4dccceea2cfd44180d31edfdeb",
+      "report_path": "reports/frames/frame-01.json",
+      "report_sha256": "bae7628fdedb775662234ce7e41676570caf0ffda63cd6f67e324e8cb36d6765",
+      "status": "COMPLETED",
+      "technical_result": "PASS"
+    },
+    "run_id": "generic-run"
+  },
+  "frames": [
+    {
+      "frame_index": 1,
+      "normalized_path": "normalized/frames/frame-01.png",
+      "normalized_sha256": "8bf7680c8e763ae317dae684e06ed2f6ff30f4762194b36b11655716a6ee5380",
+      "raw_path": "raw/frame-01/attempt-01.png",
+      "raw_sha256": "afb8644e8ee5c609ad5659c361b7af59d87d0e4dccceea2cfd44180d31edfdeb",
+      "report_path": "reports/frames/frame-01.json",
+      "report_sha256": "bae7628fdedb775662234ce7e41676570caf0ffda63cd6f67e324e8cb36d6765",
+      "status": "ACCEPTED"
+    }
+  ],
+  "manifest_path": "reports/manifest.json",
+  "manifest_sha256": "72fc762af4e813c8fdad8c73e30fb6bb5fec9d6a0ec371c45a48ea30890e28e2",
+  "next_request": 2,
+  "requests": [
+    {
+      "attempt": 1,
+      "estimated_cost_usd": "0.05",
+      "frame_index": 1,
+      "model": "fal-ai/nano-banana-2/edit",
+      "raw_sha256": "afb8644e8ee5c609ad5659c361b7af59d87d0e4dccceea2cfd44180d31edfdeb",
+      "request_fingerprint": "a752cfc960d6758991a09c316b6d0dc454d2ad250cda35cdba7f365c437be843",
+      "request_id": "accepted-frame-1",
+      "result_path": "raw/frame-01/attempt-01.png",
+      "status": "COMPLETED",
+      "submitted_at": "2026-09-02T12:00:00Z"
+    }
+  ],
+  "schema_version": 1,
+  "state": "AUTHORIZED",
+  "terminal_reason": null
+}

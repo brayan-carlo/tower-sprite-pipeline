@@ -2,7 +2,6 @@ import argparse
 import hashlib
 import json
 import math
-import os
 import re
 import shutil
 import subprocess
@@ -10,6 +9,8 @@ import sys
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, __version__ as PILLOW_VERSION
+from sheet_workflow_state import WorkflowError
+from sprite_runtime import resolve_node
 
 
 REQUIRED_FIELDS = (
@@ -99,6 +100,8 @@ def validate_manifest(path):
         errors.append("max_budget_usd must be numeric")
     elif budget <= 0 or budget > 0.17:
         errors.append("max_budget_usd must be greater than 0 and no more than 0.17")
+    if not isinstance(manifest["project_root"], str) or not manifest["project_root"].strip():
+        return manifest, [*errors, "project_root must name the project containing the source"]
     project_root = Path(manifest["project_root"]).expanduser()
     source_relative = Path(manifest["source_path"])
     if source_relative.is_absolute():
@@ -116,12 +119,14 @@ def validate_manifest(path):
 
 
 def runtime_versions():
-    node_executable = os.environ.get("TOWER_SPRITE_NODE") or shutil.which("node")
     node_version = "not-found"
-    if node_executable:
+    try:
         process = subprocess.run(
-            [node_executable, "--version"], capture_output=True, text=True, check=False
+            [resolve_node(), "--version"], capture_output=True, text=True, check=False, timeout=5
         )
+    except (WorkflowError, OSError, subprocess.TimeoutExpired):
+        pass  # Deterministic rendering can run with Python and Pillow alone.
+    else:
         if process.returncode == 0:
             node_version = process.stdout.strip()
     return {

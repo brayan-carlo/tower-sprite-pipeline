@@ -1,0 +1,10 @@
+{
+  "base_unit_price_usd": "0.10",
+  "currency": "USD",
+  "model": "fal-ai/nano-banana-2/edit",
+  "resolution": "0.5K",
+  "resolution_multiplier": "0.5",
+  "source_url": "https://api.fal.ai/v1/models/pricing",
+  "unit": "image",
+  "verified_at": "2026-09-05T02:26:24.396058Z"
+}
