@@ -2,7 +2,93 @@
 
 Turn a character PNG into a timed sprite sheet, or a still game map into a looping GIF with editable layers. The map workflow lets you direct wind and water and place actors behind foreground scenery. Character clips have a shared FAL budget and frame-by-frame review. You can rebuild the examples locally.
 
-[Español](README.es.md) · [Installation](docs/INSTALL.md) · [Examples](examples/README.md) · [Coverage](docs/STATUS.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md)
+[Español](README.es.md) · [Copyable prompts](#prompts-to-try-in-codex) · [Installation](docs/INSTALL.md) · [Examples](examples/README.md) · [Coverage](docs/STATUS.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md)
+
+## Prompts to try in Codex
+
+Paste a whole block into a Codex chat with the skill installed. For character prompts, attach a PNG of the character on its own. You can try the walks and hammer strike with the guardian from this repo. [Install the skill](docs/INSTALL.md#install-the-skill-in-codex) · [Guardian PNG](examples/quarry-guardian/source.png)
+
+### Walks and attacks
+
+**Left and right profile walks**
+
+```text
+Use $tower-sprite-pipeline with this PNG. Walk in left profile and walk in right profile.
+Export two separate, in-place looping GIFs. Keep the equipment in the hand that holds it
+in the original PNG.
+```
+
+**Eight-direction walk**
+
+```text
+Use $tower-sprite-pipeline with this PNG. Walk facing the camera, walk away from the camera,
+walk in left profile, walk in right profile,
+walk front-left, walk front-right, walk back-left, walk back-right.
+Export one in-place looping GIF per view. Make the weight shift from foot to foot
+readable through the hips and shoulders.
+```
+
+**A hammer strike in eight directions**
+
+```text
+Use $tower-sprite-pipeline with the guardian PNG. Attack facing the camera, attack in rear view,
+attack in left profile, attack in right profile,
+attack front-left, attack front-right, attack back-left, attack back-right.
+In each GIF she puts her weight behind one blow and follows through with her torso
+before recovering her guard. Keep the hammer the same size and in the same hand.
+```
+
+**Walk and attack for one character (16 clips)**
+
+```text
+Use $tower-sprite-pipeline with this PNG. Make 16 separate GIFs.
+Walk facing the camera and attack facing the camera,
+walk away from the camera and attack in rear view,
+walk left and attack left, walk right and attack right,
+walk front-left and attack front-left, walk front-right and attack front-right,
+walk back-left and attack back-left, walk back-right and attack back-right.
+Loop the first clip in each pair and play the second once. Keep the scale and body alignment consistent
+so I can switch actions in the game.
+```
+
+**Wolf walk, turn and bite**
+
+```text
+Use $tower-sprite-pipeline with this wolf PNG. Walk in right profile,
+turn toward the camera and attack with one frontal bite. Show the instant the jaws close.
+Export the three clips and a preview of the whole sequence.
+```
+
+### Maps
+
+The marsh and garden start from a description. For the river, attach a still PNG or JPEG map that shows the features named in the prompt.
+
+**Create a pixel-art marsh**
+
+```text
+Use $tower-sprite-pipeline to create and animate a pixel-art marsh for a tower defense game.
+The path enters from the left, crosses a bridge and exits at the top. The water flows
+right while the breeze bends the reeds to the left. Put the bridge railing on its own
+layer so the posts hide passing enemies and the gaps reveal them.
+```
+
+**Animate the river in an existing map**
+
+```text
+Use $tower-sprite-pipeline to animate the attached map in an eight-second loop with
+a fixed camera. The river enters from the top, bends under the bridge and exits on the
+right. I want to follow a streak of foam around that bend. The same breeze moves the
+willow twigs and the banner cloth. Keep the trunks, pole and dock steady.
+```
+
+**Create a garden with an optional wildlife encounter**
+
+```text
+Use $tower-sprite-pipeline to create a garden of glowing mushrooms among ruined columns.
+Make the gills of every violet mushroom pulse, with a different rhythm for each cluster.
+In the wildlife version, a moth emerges from behind a column, circles a mushroom and flies away.
+Deliver ambiente.gif, ambiente-con-vida.gif and the layers so I can trigger the moth separately in the game.
+```
 
 ## Help improve the animations
 
