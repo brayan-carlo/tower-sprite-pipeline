@@ -2,7 +2,98 @@
 
 Convierte un PNG de personaje en una hoja de sprites animados o una imagen de mapa en un GIF en bucle con capas editables. Puedes elegir hacia dónde van el viento y el agua, y qué objetos tapan al personaje. Para los sprites, la skill controla el presupuesto de FAL y guía la revisión cuadro a cuadro. Puedes reconstruir los ejemplos en local.
 
-[English](README.md) · [Instalación](docs/INSTALL.md) · [Ejemplos](examples/README.md) · [Cobertura](docs/STATUS.md) · [Roadmap](ROADMAP.md) · [Contribuciones](CONTRIBUTING.md)
+[English](README.md) · [Frases para copiar](#frases-para-copiar-en-codex) · [Instalación](docs/INSTALL.md) · [Ejemplos](examples/README.md) · [Cobertura](docs/STATUS.md) · [Roadmap](ROADMAP.md) · [Contribuciones](CONTRIBUTING.md)
+
+## Frases para copiar en Codex
+
+Pega un bloque completo en un chat de Codex con la skill instalada. Para los personajes, adjunta un PNG del personaje aislado. Puedes probar las caminatas y el martillazo con la guardiana del repositorio. [Instalar la skill](docs/INSTALL.md#install-the-skill-in-codex) · [PNG de la guardiana](examples/quarry-guardian/source.png)
+
+### Caminatas y ataques
+
+**Caminata de perfil hacia ambos lados**
+
+```text
+Usá $tower-sprite-pipeline con este PNG. Caminá de perfil hacia la izquierda
+y caminá de perfil hacia la derecha. Entregá dos GIF independientes, en el sitio
+y en bucle. Conservá el equipo en la mano que lo sostiene en el PNG.
+```
+
+**Caminata en ocho direcciones**
+
+```text
+Usá $tower-sprite-pipeline con este PNG. Caminá de frente, caminá de espaldas,
+caminá de perfil a la izquierda, caminá de perfil a la derecha,
+caminá en tres cuartos de frente a la izquierda, caminá en tres cuartos de frente a la derecha,
+caminá en tres cuartos de espaldas a la izquierda, caminá en tres cuartos de espaldas a la derecha.
+Entregá un GIF en bucle por vista. Que se note cómo el peso pasa de un pie al otro
+mientras el personaje camina en el sitio.
+```
+
+**Un martillazo en ocho direcciones**
+
+```text
+Usá $tower-sprite-pipeline con el PNG de la guardiana. Atacá de frente, atacá de espaldas,
+atacá de perfil a la izquierda, atacá de perfil a la derecha,
+atacá en tres cuartos de frente a la izquierda, atacá en tres cuartos de frente a la derecha,
+atacá en tres cuartos de espaldas a la izquierda, atacá en tres cuartos de espaldas a la derecha.
+En cada GIF, que cargue el peso, dé un solo martillazo con ayuda del torso y recupere
+la guardia. Conservá el tamaño del martillo y la mano que lo empuña.
+```
+
+**Caminata y ataque para el mismo personaje (16 clips)**
+
+```text
+Usá $tower-sprite-pipeline con este PNG. Prepará 16 GIF independientes.
+Caminá de frente y atacá de frente,
+caminá de espaldas y atacá de espaldas,
+caminá hacia la izquierda y atacá hacia la izquierda,
+caminá hacia la derecha y atacá hacia la derecha,
+caminá en tres cuartos de frente a la izquierda y atacá en tres cuartos de frente a la izquierda,
+caminá en tres cuartos de frente a la derecha y atacá en tres cuartos de frente a la derecha,
+caminá en tres cuartos de espaldas a la izquierda y atacá en tres cuartos de espaldas a la izquierda,
+caminá en tres cuartos de espaldas a la derecha y atacá en tres cuartos de espaldas a la derecha.
+En cada par, el primero va en bucle y el segundo se reproduce una vez. Conservá la misma escala
+y centrá el cuerpo para que pueda cambiar de acción dentro del juego.
+```
+
+**Secuencia del lobo con giro y mordida**
+
+```text
+Usá $tower-sprite-pipeline con este PNG de lobo. Caminá de perfil hacia la derecha,
+girá hacia mí y atacá de frente con una mordida. Quiero ver cuándo cierra la mandíbula.
+Entregá los tres clips y una vista previa de la secuencia completa.
+```
+
+### Mapas
+
+El pantano y el jardín parten de una descripción. Para el río, adjunta un mapa estático en PNG o JPEG que contenga los elementos del pedido.
+
+**Crear un pantano en pixel art**
+
+```text
+Usá $tower-sprite-pipeline para crear y animar un pantano en pixel art para tower defense.
+El camino entra por la izquierda, cruza un puente y sale por arriba. El agua corre hacia
+la derecha y la brisa inclina los juncos hacia la izquierda. Poné la baranda en otra
+capa para que los postes tapen al enemigo al pasar por detrás y se lo vea por los huecos.
+```
+
+**Animar el río de un mapa existente**
+
+```text
+Usá $tower-sprite-pipeline para darle vida al mapa adjunto. Quiero un bucle de ocho
+segundos con cámara fija. El río entra desde arriba, dobla bajo el puente y sale por
+la derecha. Que pueda seguir una veta de espuma durante la curva. La misma brisa mueve
+las ramas finas de los sauces y el paño del estandarte. El tronco, el mástil y el muelle quedan firmes.
+```
+
+**Crear un jardín con fauna opcional**
+
+```text
+Usá $tower-sprite-pipeline para crear un jardín de hongos luminosos entre ruinas.
+Que pulsen las láminas de todos los hongos violetas, cada grupo a su ritmo. En la versión
+con vida, una polilla sale de detrás de una columna, rodea un hongo y se aleja.
+Entregá ambiente.gif, ambiente-con-vida.gif y las capas para activar la polilla por separado en el juego.
+```
 
 ## Ayuda a mejorar las animaciones
 
