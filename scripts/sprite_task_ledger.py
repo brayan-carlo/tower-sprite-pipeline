@@ -15,7 +15,7 @@ import re
 import time
 import uuid
 
-from sheet_workflow_state import WorkflowError, atomic_json, encoded, new_or_identical, run_lock
+from sheet_workflow_state import WorkflowError, atomic_json, encoded, new_or_identical, run_lock, sync_directory
 from sprite_video_models import H3, KLING_MODELS, video_model
 
 DEFAULT_TASK_CAP_USD = '2'
@@ -2236,6 +2236,7 @@ def _mutate(task_manifest, kind, payload):
     except (TypeError, ValueError, OverflowError):
         _fail()
     with _locked(task_manifest) as path:
+        events_dir = path.parent / 'events'
         state, tail, head = _replay(path)
         before = copy.deepcopy(state)
         result = _apply(state, kind, payload)
@@ -2247,12 +2248,14 @@ def _mutate(task_manifest, kind, payload):
             if len(encoded(dict(**content, sha256=_digest(content)))) > 5 * 1024 * 1024:
                 _fail()
         if tail != head:
+            # A process may have exited immediately after linking the event.
+            sync_directory(events_dir)
             atomic_json(path.parent / 'head.json', tail)
         if state == before:
             return copy.deepcopy(result)
         content = dict(sequence=tail['sequence'] + 1, previous_sha256=tail['event_sha256'], kind=kind, payload=payload)
         event = dict(**content, sha256=_digest(content))
-        new_or_identical(path.parent / 'events' / f"{content['sequence']:08d}.json", encoded(event))
+        new_or_identical(events_dir / f"{content['sequence']:08d}.json", encoded(event), staging_dir=path.parent)
         atomic_json(path.parent / 'head.json', dict(sequence=content['sequence'], event_sha256=event['sha256'],
                                                    authorization_sha256=tail['authorization_sha256']))
         return copy.deepcopy(result)

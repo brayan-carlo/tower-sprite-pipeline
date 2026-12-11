@@ -45,6 +45,16 @@ All new v3 scopes preserve the cells' shared origin and one common scale (`groun
 
 Run the facade with Python 3.12-compatible `Pillow`; use Node 22 or newer for its native-fetch transport. The video route also requires external FFmpeg. Discover available runtimes on the user's machine and pass `--ffmpeg-exe` only when discovery does not already find the correct binary. Dependency discovery and selection are agent tasks; do not make the user choose executables. Do not install a dependency inside the active skill directory.
 
+Direct Node transport also needs Python for the shared OS-backed lock helper;
+set `TOWER_SPRITE_PYTHON_EXE` to the resolved absolute interpreter when needed.
+The facade supplies its interpreter. `.job-state.lock` and `.download.lock`
+record an owner and unique token, and can recover historical PID-only locks
+only when the OS confirms that owner has terminated. Active or unverifiable
+owners retain `STATE_LOCKED` / `DOWNLOAD_IN_PROGRESS`. Persistent `.gate` files
+serialize ownership changes and should remain in place. Neither age nor lock
+recovery clears `submission.claim`: an uncertain submit still needs its durable
+request ID to continue through GET, with no new POST.
+
 Use Python with `-B` and set `PYTHONDONTWRITEBYTECODE=1`. Run the examples from the skill root. Set the variables from the source, the managed task and the manifest returned by the command.
 
 ```powershell

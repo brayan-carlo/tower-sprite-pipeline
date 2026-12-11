@@ -6,10 +6,12 @@ import re
 import shutil
 import subprocess
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, __version__ as PILLOW_VERSION
-from sheet_workflow_state import WorkflowError
+from sheet_workflow_state import WorkflowError, atomic_json, sync_directory
+from transport_lock import transport_lock, manifest_lock_path, TransportLockError
 from sprite_runtime import resolve_node
 
 
@@ -60,6 +62,15 @@ POSES = (
 
 class PipelineBlocked(Exception):
     pass
+
+
+@contextmanager
+def _manifest_transaction(manifest_path):
+    try:
+        with transport_lock(manifest_lock_path(manifest_path)):
+            yield
+    except TransportLockError:
+        raise PipelineBlocked("RUN_LOCKED") from None
 
 
 def emit(payload, exit_code=0):
@@ -178,7 +189,8 @@ def write_json(path, payload, run_dir=None):
     destination = Path(path).resolve()
     if run_dir is not None and not _is_within(destination, Path(run_dir)):
         raise PipelineBlocked(f"destination escapes workspace: {destination}")
-    destination.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+    atomic_json(destination, payload)
+    sync_directory(destination.parent)
 
 
 def polygon_mask(size, points):
@@ -513,10 +525,25 @@ def run_offline(args, manifest):
     rig = read_json(args.rig_manifest)
     guide = read_json(args.guide_fixture)
     run_dir, run_manifest = prepare_workspace(manifest, args.workspace_root, args.run_id)
-    return finalize_run(manifest, rig, guide, run_dir, run_manifest, estimated_cost_usd=0.0)
+    manifest_path = run_dir / "reports" / "run_manifest.json"
+    with _manifest_transaction(manifest_path):
+        return finalize_run(manifest, rig, guide, run_dir, read_json(manifest_path), estimated_cost_usd=0.0)
 
 
 def run_prepared(args, manifest):
+    manifest_path = Path(args.run_manifest).expanduser().resolve()
+    preliminary = read_json(manifest_path)
+    run_dir = Path(preliminary.get("workspace", "")).expanduser().resolve()
+    if (manifest_path != (run_dir / "reports" / "run_manifest.json").resolve()
+            or not run_dir.is_dir() or _is_within(run_dir, Path(manifest['project_root']))
+            or preliminary.get("run_id") != run_dir.name
+            or preliminary.get("normalized_input") != manifest):
+        raise PipelineBlocked("prepared run manifest is outside its authorized workspace")
+    with _manifest_transaction(manifest_path):
+        return _run_prepared_locked(args, manifest)
+
+
+def _run_prepared_locked(args, manifest):
     run_manifest_path = Path(args.run_manifest).expanduser().resolve()
     run_manifest = read_json(run_manifest_path)
     run_dir = Path(run_manifest.get("workspace", "")).expanduser().resolve()

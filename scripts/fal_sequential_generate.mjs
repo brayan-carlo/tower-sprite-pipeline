@@ -1,4 +1,7 @@
 import fs from "node:fs";
+import { randomUUID } from "node:crypto";
+import { acquireTransportLock, releaseTransportLock, manifestLockPath } from "./transport_lock.mjs";
+import { createLegacyClient } from "./legacy_fal_client.mjs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
@@ -797,9 +800,19 @@ function summary(run) {
 
 function writeJsonAtomic(filePath, value) {
   const destination = path.resolve(filePath);
-  const temporary = `${destination}.tmp-${process.pid}-${Date.now()}`;
-  fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, "utf8");
-  fs.renameSync(temporary, destination);
+  const temporary = `${destination}.tmp-${randomUUID()}`;
+  let descriptor;
+  try {
+    descriptor = fs.openSync(temporary, "wx");
+    fs.writeFileSync(descriptor, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+    fs.fsyncSync(descriptor);
+    fs.closeSync(descriptor); descriptor = undefined;
+    fs.renameSync(temporary, destination);
+    try { descriptor = fs.openSync(path.dirname(destination), "r"); fs.fsyncSync(descriptor); } catch { /* Directory flush is host-dependent. */ }
+  } finally {
+    if (descriptor !== undefined) fs.closeSync(descriptor);
+    try { fs.unlinkSync(temporary); } catch { /* Already published or unavailable. */ }
+  }
 }
 
 
@@ -829,12 +842,10 @@ function unresolvedRequest(run) {
 }
 
 
-async function importClient(clientModule) {
+async function importClient(clientModule, model) {
   try {
-    const imported = clientModule
-      ? await import(pathToFileURL(path.resolve(clientModule)).href)
-      : await import("@fal-ai/client");
-    const client = imported.fal;
+    const url = clientModule ? pathToFileURL(path.resolve(clientModule)).href : undefined;
+    const client = await createLegacyClient(model, url);
     if (
       !client?.queue
       || typeof client.queue.submit !== "function"
@@ -1099,6 +1110,20 @@ async function execute(args) {
   const manifest = validateManifest(readJson(args.manifest, "INVALID_MANIFEST"));
   const projectRoot = preparedProjectRoot(args, manifest);
   const runManifestPath = path.resolve(args["run-manifest"]);
+  validatePreparedRun(manifest, runManifestPath, readJson(runManifestPath, "WORKSPACE_CONFINEMENT_FAILED"), projectRoot);
+  let lockPath, lease;
+  try {
+    lockPath = manifestLockPath(runManifestPath);
+    lease = acquireTransportLock(lockPath);
+  } catch { throw blocked("RUN_LOCKED"); }
+  try { return await executeLocked(args); }
+  finally { releaseTransportLock(lockPath, lease); }
+}
+
+async function executeLocked(args) {
+  const manifest = validateManifest(readJson(args.manifest, "INVALID_MANIFEST"));
+  const projectRoot = preparedProjectRoot(args, manifest);
+  const runManifestPath = path.resolve(args["run-manifest"]);
   const run = readJson(runManifestPath, "WORKSPACE_CONFINEMENT_FAILED");
   const workspace = validatePreparedRun(manifest, runManifestPath, run, projectRoot);
   const unknown = unknownSubmissionRecord(run);
@@ -1126,7 +1151,7 @@ async function execute(args) {
     ) {
       throw blocked("STALE_REQUEST_INPUT");
     }
-    const client = await importClient(args["client-module"]);
+    const client = await importClient(args["client-module"], pending.model);
     return queryWithSafeBlock(client, pending, workspace, run, runManifestPath);
   }
 
@@ -1153,7 +1178,7 @@ async function execute(args) {
   }
   validateCurrentRequest(requestInput, run, manifest);
 
-  const client = await importClient(args["client-module"]);
+  const client = await importClient(args["client-module"], requestInput.model);
   const estimate = requestInput.model === manifest.primary_model
     ? prices.primary
     : prices.fallback05k;
@@ -1169,6 +1194,10 @@ async function execute(args) {
     result_path: null,
     request_fingerprint: requestInput.request_fingerprint,
   };
+  run.requests.push(baseRecord);
+  run.state = "BLOCKED";
+  run.blocked_reason = "SUBMISSION_STATUS_UNKNOWN";
+  persistRun(runManifestPath, run);
   let submission;
   try {
     submission = await client.queue.submit(requestInput.model, {
@@ -1177,7 +1206,6 @@ async function execute(args) {
   } catch (error) {
     const category = safeErrorType(error, "SubmitError");
     if (category !== null) baseRecord.safe_error_type = category;
-    run.requests.push(baseRecord);
     run.state = "BLOCKED";
     run.blocked_reason = "SUBMISSION_STATUS_UNKNOWN";
     persistRun(runManifestPath, run);
@@ -1187,18 +1215,14 @@ async function execute(args) {
   if (typeof requestId !== "string" || requestId.trim() === "") {
     const category = safeErrorType(null, "InvalidSubmissionResponse");
     if (category !== null) baseRecord.safe_error_type = category;
-    run.requests.push(baseRecord);
     run.state = "BLOCKED";
     run.blocked_reason = "SUBMISSION_STATUS_UNKNOWN";
     persistRun(runManifestPath, run);
     return blockedPayload("SUBMISSION_STATUS_UNKNOWN", run);
   }
-  const record = {
-    ...baseRecord,
-    request_id: requestId,
-    status: "IN_QUEUE",
-  };
-  run.requests.push(record);
+  const record = baseRecord;
+  record.request_id = requestId;
+  record.status = "IN_QUEUE";
   run.state = "DRAFT";
   delete run.blocked_reason;
   persistRun(runManifestPath, run);

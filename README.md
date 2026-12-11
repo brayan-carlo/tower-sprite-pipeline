@@ -173,3 +173,7 @@ In the CLI, pass both numeric options when overriding count and cadence. In Code
 Generating new motion through FAL requires current pricing and an authorized budget. Local planning, assembly and review can be run separately. [Setup and credentials](docs/INSTALL.md) · [Review workflow](references/lateral-action-review.md) · [Offline validation](docs/VALIDATION.md)
 
 New managed tasks default to a shared US$2 cap. Automatic motion selects a five-second source-conditioned video using the configured model preference and current account pricing. Review every adjacent selected pair before cleanup, and include the last-to-first pair for loops. Existing runs retain their recorded contract. [Model selection and continuity review](references/generic-sprite-sheet-workflow.md#model-selection-for-new-motion)
+
+Node and Python share manifest locks and recovery. For direct Node commands, `TOWER_SPRITE_PYTHON_EXE` can identify the Python interpreter by absolute path. Recovery requires the operating system to confirm that the lock owner has exited. An uncertain submission retains its budget reservation and needs a durably recorded request ID before it can resume. [Submission and recovery contract](references/sprite-run-contract.md)
+
+The latest corrections also preserve GIF palettes during local import, check turret occlusion in the active direction and keep an enemy's support point stable when mirrored in Unity. Regression checks and the remaining Editor validation are recorded in [Offline validation](docs/VALIDATION.md).

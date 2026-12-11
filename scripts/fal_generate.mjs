@@ -1,4 +1,7 @@
 import fs from "node:fs";
+import { randomUUID } from "node:crypto";
+import { acquireTransportLock, releaseTransportLock, manifestLockPath } from "./transport_lock.mjs";
+import { createLegacyClient } from "./legacy_fal_client.mjs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -38,9 +41,19 @@ function isWithin(candidate, parent, allowEqual = false) {
 function writeJsonAtomic(filePath, payload) {
   const destination = path.resolve(filePath);
   fs.mkdirSync(path.dirname(destination), { recursive: true });
-  const temporary = `${destination}.tmp-${process.pid}`;
-  fs.writeFileSync(temporary, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
-  fs.renameSync(temporary, destination);
+  const temporary = `${destination}.tmp-${randomUUID()}`;
+  let descriptor;
+  try {
+    descriptor = fs.openSync(temporary, "wx");
+    fs.writeFileSync(descriptor, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+    fs.fsyncSync(descriptor);
+    fs.closeSync(descriptor); descriptor = undefined;
+    fs.renameSync(temporary, destination);
+    try { descriptor = fs.openSync(path.dirname(destination), "r"); fs.fsyncSync(descriptor); } catch { /* Directory flush is not available on every host. */ }
+  } finally {
+    if (descriptor !== undefined) fs.closeSync(descriptor);
+    try { fs.unlinkSync(temporary); } catch { /* Already published or unavailable. */ }
+  }
 }
 
 
@@ -299,13 +312,27 @@ async function queryRequest(client, request, workspace, run, runManifestPath) {
 }
 
 
-async function importClient(clientModule) {
-  if (clientModule) return import(pathToFileURL(path.resolve(clientModule)).href);
-  return import("@fal-ai/client");
+async function importClient(clientModule, model) {
+  const url = clientModule ? pathToFileURL(path.resolve(clientModule)).href : undefined;
+  return { fal: await createLegacyClient(model, url) };
 }
 
 
 async function runReal(args, manifest) {
+  const runManifestPath = path.resolve(args["run-manifest"] || "");
+  let run;
+  try { run = readJson(runManifestPath); } catch { return blocked("WORKSPACE_CONFINEMENT_FAILED"); }
+  if (!verifyRunManifestPath(manifest, runManifestPath, run)) return blocked("WORKSPACE_CONFINEMENT_FAILED");
+  let lockPath, lease;
+  try {
+    lockPath = manifestLockPath(runManifestPath);
+    lease = acquireTransportLock(lockPath);
+  } catch { return blocked("RUN_LOCKED", requestSummary(run)); }
+  try { return await runLocked(args, manifest); }
+  finally { releaseTransportLock(lockPath, lease); }
+}
+
+async function runLocked(args, manifest) {
   const runManifestPath = path.resolve(args["run-manifest"] || "");
   let run;
   try {
@@ -332,7 +359,7 @@ async function runReal(args, manifest) {
   if (unknown) return blocked("SUBMISSION_STATUS_UNKNOWN", requestSummary(run));
   const pending = unresolvedRequest(run);
   if (pending) {
-    const module = await importClient(args["client-module"]);
+    const module = await importClient(args["client-module"], pending.model);
     return queryRequest(module.fal, pending, workspace, run, runManifestPath);
   }
   const counts = modelCounts(run, manifest);
@@ -353,53 +380,29 @@ async function runReal(args, manifest) {
       max_budget_usd: Number(manifest.max_budget_usd),
     });
   }
-  const module = await importClient(args["client-module"]);
+  const module = await importClient(args["client-module"], model);
   const client = module.fal;
 
   const attempt = run.fal_requests.length + 1;
   const estimate = model === manifest.primary_model ? prices.primary : prices.fallback;
+  const request = {
+    attempt, model, estimated_cost_usd: estimate, request_id: null,
+    submitted_at: new Date().toISOString(), status: "SUBMISSION_STATUS_UNKNOWN", result_path: null,
+  };
+  run.fal_requests.push(request);
+  persistRun(runManifestPath, run);
   let submission;
   try {
     submission = await client.queue.submit(model, { input: requestInput.input });
   } catch {
-    const request = {
-      attempt,
-      model,
-      estimated_cost_usd: estimate,
-      request_id: null,
-      submitted_at: new Date().toISOString(),
-      status: "SUBMISSION_STATUS_UNKNOWN",
-      result_path: null,
-    };
-    run.fal_requests.push(request);
-    persistRun(runManifestPath, run);
     return blocked("SUBMISSION_STATUS_UNKNOWN", requestSummary(run));
   }
   const requestId = submission?.request_id ?? submission?.requestId;
   if (typeof requestId !== "string" || requestId.length === 0) {
-    const request = {
-      attempt,
-      model,
-      estimated_cost_usd: estimate,
-      request_id: null,
-      submitted_at: new Date().toISOString(),
-      status: "SUBMISSION_STATUS_UNKNOWN",
-      result_path: null,
-    };
-    run.fal_requests.push(request);
-    persistRun(runManifestPath, run);
     return blocked("SUBMISSION_STATUS_UNKNOWN", requestSummary(run));
   }
-  const request = {
-    attempt,
-    model,
-    estimated_cost_usd: estimate,
-    request_id: requestId,
-    submitted_at: new Date().toISOString(),
-    status: "SUBMITTED",
-    result_path: null,
-  };
-  run.fal_requests.push(request);
+  request.request_id = requestId;
+  request.status = "SUBMITTED";
   persistRun(runManifestPath, run);
   return queryRequest(client, request, workspace, run, runManifestPath);
 }

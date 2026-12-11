@@ -16,6 +16,16 @@ Pass the returned path to new v3 `generate --task-manifest <actual-task.json>`, 
 
 If the human task already has costs or failed attempts outside this ledger, preserve and reconcile that history before any new managed spend. `import_reservations` alone records money; it does not import strategy attempts or reviews. Do not use an economically loaded but historically empty task to retry an exhausted mechanism. Use the sealed history migration below; it is not automatic and never replaces an existing shared ledger.
 
+Budget events are published only after their complete bytes have been flushed:
+a temporary outside `events` is linked into the journal without replacing an
+existing entry. An identical retry is accepted; different bytes conflict.
+An abandoned temporary is not a journal event. A process interrupted after
+event publication can leave `head.json` behind; replay validates the event
+chain and recovers that head without duplicating operations or cost. A corrupt
+definitive event still blocks the task: preserve it and its evidence, rather
+than deleting it or reconstructing a new budget. This requires a filesystem
+supporting hard links; directory synchronization is applied where available.
+
 ## Increasing the same task's budget
 
 The actual Python API is `increase_budget(task_manifest, authorization)`. Call it

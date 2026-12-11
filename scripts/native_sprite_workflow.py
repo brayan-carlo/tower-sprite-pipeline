@@ -83,7 +83,7 @@ def _new_attempt(path, manifest, feedback, correction=None, *, defer_prompt=Fals
         directory.mkdir(exist_ok=True)
         if any(p.name != 'prompt.txt' for p in directory.iterdir()):
             raise WorkflowError('GENERATION_STATUS_UNKNOWN')
-        new_or_identical(prompt_file,payload)
+        new_or_identical(prompt_file,payload,staging_dir=path.parent)
     metadata={}
     if 'task_ref' in manifest['request']:
         import native_alignment_source as managed
@@ -250,7 +250,7 @@ def _load(manifest, *, recover_task=False):
         if directory.is_symlink():raise WorkflowError('PATH_INVALID')
         directory.mkdir(exist_ok=True)
         if any(p.name!='prompt.txt' for p in directory.iterdir()):raise WorkflowError('GENERATION_STATUS_UNKNOWN')
-        new_or_identical(Path(attempt['prompt_file']),_prompt(m['request'],'').encode('utf-8'))
+        new_or_identical(Path(attempt['prompt_file']),_prompt(m['request'],'').encode('utf-8'),staging_dir=path.parent)
         _verified_file(attempt['prompt_file'],attempt['prompt_sha256'],directory)
         m['state']='PREPARED';atomic_json(path,m)
     return path, m

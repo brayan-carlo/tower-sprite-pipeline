@@ -1,5 +1,6 @@
 """Durable local scope/state and crash-released OS advisory locking."""
 from contextlib import contextmanager
+import errno
 import hashlib
 import json
 import os
@@ -32,12 +33,49 @@ def atomic_json(path,value):
     with temp.open('xb') as f:f.write(payload);f.flush();os.fsync(f.fileno())
     os.replace(temp,p)
 
-def new_or_identical(path,payload):
-    p=Path(path)
-    if p.exists():
-        if p.is_symlink() or p.read_bytes()!=payload:raise WorkflowError('OUTPUT_CONFLICT')
+def sync_directory(path):
+    """Flush directory entries on filesystems that expose directory fsync."""
+    if not hasattr(os, 'O_DIRECTORY'):
         return
-    with p.open('xb') as f:f.write(payload);f.flush();os.fsync(f.fileno())
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    except OSError as error:
+        if error.errno not in (errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP):
+            raise
+    finally:
+        os.close(fd)
+
+
+def _verify_identical(path, payload):
+    if path.is_symlink() or not path.is_file() or path.read_bytes() != payload:
+        raise WorkflowError('OUTPUT_CONFLICT')
+
+
+def new_or_identical(path, payload, *, staging_dir=None):
+    """Publish complete bytes without replacing an existing directory entry."""
+    path = Path(path)
+    if path.is_symlink() or path.exists():
+        _verify_identical(path, payload)
+        sync_directory(path.parent)
+        return
+
+    directory = path.parent if staging_dir is None else Path(staging_dir)
+    temp = directory / f'.publish-{uuid.uuid4().hex}.partial'
+    file = temp.open('xb')
+    try:
+        with file:
+            if file.write(payload) != len(payload):
+                raise OSError('short output write')
+            file.flush()
+            os.fsync(file.fileno())
+        try:
+            os.link(temp, path)
+        except FileExistsError:
+            _verify_identical(path, payload)
+        sync_directory(path.parent)
+    finally:
+        temp.unlink(missing_ok=True)
 
 @contextmanager
 def run_lock(directory):

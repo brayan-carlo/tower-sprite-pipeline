@@ -8,8 +8,9 @@ from itertools import accumulate
 import json
 import math
 from pathlib import Path
+from functools import lru_cache
 
-from PIL import Image, ImageSequence
+from PIL import Image, ImageSequence, GifImagePlugin
 
 from sequential_reconstruction import PipelineBlocked, recover_alpha
 import sheet_images as codec
@@ -21,6 +22,33 @@ from sprite_alignment_workflow import _artifacts
 
 class AnimationImportError(ValueError):
     pass
+
+
+class _PalettePreservingGif(GifImagePlugin.GifImageFile):
+    """Keep supplied palettes even when they initially describe identity gray."""
+    def _is_palette_needed(self, palette):
+        return bool(palette)
+
+
+@lru_cache(maxsize=1)
+def _verify_gif_decoder():
+    """Characterize the private palette hook before trusting decoded colors."""
+    # Two 1x1 frames: identity-gray global palette, then a local red palette.
+    probe = bytes.fromhex(
+        "47494638396101000100800000000000010101"
+        "21f904040a0000002c0000000001000100000202440100"
+        "21f904040a0000002c000000000100010080000000ff000002024c01003b"
+    )
+    try:
+        with _PalettePreservingGif(io.BytesIO(probe)) as image:
+            if image.size != (1, 1) or image.n_frames != 2:
+                raise ValueError("invalid probe dimensions")
+            for index, expected in enumerate(((0, 0, 0, 255), (255, 0, 0, 255))):
+                image.seek(index)
+                if image.convert("RGBA").getpixel((0, 0)) != expected or image.info.get("duration") != 100:
+                    raise ValueError("palette transport unsupported")
+    except (OSError, EOFError, ValueError, SyntaxError, IndexError, AttributeError) as error:
+        raise AnimationImportError("GIF_DECODER_UNSUPPORTED") from error
 
 
 def _digest(data):
@@ -56,15 +84,21 @@ def ingest_gif(path, output):
     raw = _capture(path)
     if not raw.startswith((b"GIF87a", b"GIF89a")):
         raise AnimationImportError("GIF_FORMAT_INVALID")
+    if len(raw) < 13:
+        raise AnimationImportError("GIF_DECODE_FAILED")
+    size = int.from_bytes(raw[6:8], "little"), int.from_bytes(raw[8:10], "little")
+    if not all(size) or size[0] * size[1] > codec.MAX_PIXELS:
+        raise AnimationImportError("GIF_DECODE_LIMIT")
+    _verify_gif_decoder()
     payloads = {"raw.gif": raw}
     paths, delays, visible_hashes = [], [], []
     output = Path(output).resolve()
     try:
-        with Image.open(io.BytesIO(raw)) as gif:
+        with _PalettePreservingGif(io.BytesIO(raw)) as gif:
             width, height = gif.size
             loop = gif.info.get("loop")
             for ordinal, frame in enumerate(ImageSequence.Iterator(gif), 1):
-                if ordinal > 300 or width * height * ordinal > codec.MAX_PIXELS:
+                if frame.size != size or ordinal > 300 or width * height * ordinal > codec.MAX_PIXELS:
                     raise AnimationImportError("GIF_DECODE_LIMIT")
                 duration = frame.info.get("duration")
                 if type(duration) is not int or duration <= 0:
@@ -75,7 +109,9 @@ def ingest_gif(path, output):
                 paths.append(str(output / name))
                 delays.append(duration)
                 visible_hashes.append(_visible_digest(rgba))
-    except (OSError, EOFError, Image.DecompressionBombError) as error:
+    except AnimationImportError:
+        raise
+    except (OSError, EOFError, ValueError, SyntaxError, IndexError, Image.DecompressionBombError) as error:
         raise AnimationImportError("GIF_DECODE_FAILED") from error
     if len(set(visible_hashes)) < 2:
         raise AnimationImportError("GIF_NOT_ANIMATED")

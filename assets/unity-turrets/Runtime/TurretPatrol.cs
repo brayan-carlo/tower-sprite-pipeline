@@ -13,10 +13,12 @@ namespace TowerSpritePipeline
         private double epoch;
         private double[] distances;
         private Vector3 startPosition;
+        private float bodyUnflippedX;
 
         private void Start()
         {
             startPosition = transform.position;
+            if (body != null) bodyUnflippedX = body.transform.localPosition.x;
             epoch = Time.timeAsDouble;
             int count = waypoints == null ? 0 : waypoints.Length;
             distances = new double[count + 1];
@@ -56,6 +58,11 @@ namespace TowerSpritePipeline
             {
                 body.sortingOrder = TurretActor.SortAt(point.y) + 1;
                 if (Mathf.Abs(dx) > 0.0001f) body.flipX = dx < 0f;
+                Transform bodyTransform = body.transform;
+                Vector3 offset = bodyTransform.localPosition;
+                // Mirror the offset around the feet, along with the sprite.
+                offset.x = body.flipX ? -bodyUnflippedX : bodyUnflippedX;
+                bodyTransform.localPosition = offset;
             }
         }
     }

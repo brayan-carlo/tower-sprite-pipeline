@@ -73,6 +73,11 @@ external dependency directory. A wrapper module in that directory exports
 `fal` and is passed with `--client-module`; never install beside the skill or
 inside Unity.
 
+That wrapper is trusted local code and must use the SDK's configured/global
+`fetch` transport. Independently implemented network transports are outside
+this adapter's single-POST guarantee. The adapter guards SDK construction and
+the full submit operation, including receipt-body errors.
+
 Before every possible submit, require a pricing evidence JSON no older than
 15 minutes:
 
@@ -101,14 +106,31 @@ the official `input` object. Invoke at most one new submit:
 & $node scripts/fal_generate.mjs --mode real --manifest $manifest --run-manifest $runManifest --pricing $pricing --request-input $requestInput --client-module $externalClientModule
 ```
 
-Every submitted attempt is appended immediately to `fal_requests` with
+Before a submit can reach the provider, one attempt is durably appended to `fal_requests` with
 `attempt`, `model`, `estimated_cost_usd`, `request_id`, `submitted_at`,
-`status` and `result_path`. The script queries any nonterminal request before
-submitting. A submit timeout without an ID records a null ID and
-`SUBMISSION_STATUS_UNKNOWN`; no automatic resend is allowed. The deterministic
+`status` and `result_path`. Its initial ID is null, its status is
+`SUBMISSION_STATUS_UNKNOWN`, and its estimated cost is already reserved. The
+returned ID updates that same record. The script queries any nonterminal request
+before submitting. Interruption or uncertainty without a durable ID never
+permits an automatic resend. The deterministic
 limits are three Kling attempts and one Nano Banana fallback (`3+1`). Stop
 submitting when
 `guide_accepted` is true.
+
+Node transport and Python finalization hold the same per-manifest lock for the
+complete read, validation and update. Contention returns `RUN_LOCKED`. A dead
+owner can be recovered only after the operating system confirms termination;
+age alone is not evidence. Keep the lock and manifest when ownership is unknown.
+Manifest publication flushes a temporary file and atomically replaces the old
+file, with directory synchronization where supported. These guarantees are
+tested against process termination, not an unverified power-loss scenario.
+
+The production SDK uses a guarded submit transport: at most one POST to the
+selected model, no POST redirects and no automatic resubmission. This also
+applies to the external SDK wrapper supplied through `--client-module`. Known
+request IDs remain recoverable with GET. The shared lock helper requires the
+resolved Python runtime; for direct Node invocation set
+`TOWER_SPRITE_PYTHON_EXE` to its absolute path when discovery cannot find it.
 
 A completed result is stored under `raw/` with a redacted receipt under
 `reports/`. It remains `DRAFT` until the five structural guide observations

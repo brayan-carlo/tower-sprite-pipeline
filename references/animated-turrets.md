@@ -83,6 +83,15 @@ Para probar otro recorrido desde Python, cargá el paquete con `load_package` de
 
 ## Aceptación
 
+Cuando la receta incluye `occlusion_review`, la revisión automática examina
+cada cuadro ambiental en todas las fases: una pista direccional se comprueba
+en su rumbo activo y una global en las ocho vistas. Las `poses` explícitas
+conservan su selección. Sólo cuentan cruces donde estén activos tanto el
+detalle como su oclusor; sin muestras aplicables no puede aprobar. La misma
+comprobación bloquea la exportación si el detalle se pinta por delante de un
+poste que debería taparlo. Conservá las recetas anteriores y corregí el orden
+de capas en una nueva entrega si esta revisión detecta una oclusión omitida.
+
 - Reabrí la entrega y reproducí ambos GIF a cadencia normal. Revisá la huella quieta, las ocho direcciones en ambos sentidos y un cruce real por delante y por detrás. En `recorrido.json`, una intersección positiva en `overlap_pixels` identifica cuadros donde las siluetas coinciden. Comprobá el orden visual en el GIF.
 - Seguí la última pose cargada, la primera pose de suelta y el comienzo de recarga. La munición debe salir una sola vez desde el punto visible y seguir su vuelo aunque el objetivo se aparte. Probá un salto de tiempo que cruce la suelta, una pérdida justo antes y otra después.
 - En **cada torre** con ambiente solicitado, elegí una caja pequeña sobre el borde libre, la llama o la luz, y otra sobre una zona visible de su costura, marco o soporte. Si una pista anima tres banderines, declaralos por separado. Revisá tres vueltas en reposo, el empalme y el mismo detalle mientras la torre gira y recarga. Confirmá que los cambios se leen a tamaño de juego, que el soporte permanece firme y que el enemigo, el cabezal o una segunda pista no explican el movimiento medido. Si hay visor con otra codificación, reproducí también esa copia.

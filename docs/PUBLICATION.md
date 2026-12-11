@@ -1,6 +1,6 @@
 # Publication scope and provenance
 
-This is the public distribution of Tower Sprite Pipeline. It packages the November directional-action workflow, the functioning local tools and a reproducible gallery. The installed development copy and private run history are kept separately.
+This is the public distribution of Tower Sprite Pipeline. It packages the character and map workflows, articulated turrets, Unity export, local tools and a reproducible gallery. The 11 December reliability update also includes submission recovery, atomic budget events, directional occlusion, GIF palette preservation and mirrored support positioning. The installed development copy and private run history are kept separately.
 
 ## What ships
 
@@ -12,7 +12,7 @@ Additional development art, diagnostic images, provider responses, credentials, 
 
 ## Source inventory
 
-The [snapshot](source-snapshot.json) records SHA-256 hashes for all shipped skill files and for the gallery. Text hashes use LF line endings. Image hashes cover the exact published bytes. The manifest lists public documentation and test-harness adaptations relative to the installed skill. Production runtime source is preserved at this release, with line-ending normalization for Git.
+The [snapshot](source-snapshot.json) records SHA-256 hashes for the shipped skill files and gallery. Text hashes use LF line endings. Image hashes cover the exact published bytes. The manifest lists public documentation and test-harness adaptations relative to the installed skill. The reliability corrections match the reviewed installed source; existing public gallery links, optional-fixture handling and formatting adaptations are retained.
 
 The public documentation links to the redistributable gallery in place of private visual references. Portable tests can discover local tools and report optional external evidence as skipped. Historical tests that explicitly require an original project asset need that asset. [Tests and limits](VALIDATION.md)
 

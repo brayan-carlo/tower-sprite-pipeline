@@ -167,7 +167,9 @@ never normalized as accepted references.
 ## Node transport and preflight
 
 For an explicitly authorized real transport, use the existing external Node
-wrapper and dependency directory. The wrapper accepts exactly these flags:
+wrapper and dependency directory. A supplied client module is trusted local
+code and must use the SDK's configured/global `fetch`; an independent network
+transport is outside this adapter's single-POST guarantee. The wrapper accepts exactly these flags:
 
 ```powershell
 & $node scripts/fal_sequential_generate.mjs `
@@ -201,11 +203,22 @@ submit. The Python request file is already the explicit handoff artifact; the
 Node wrapper never rewrites it. An active request ID, or a `COMPLETED` ID still
 without `result_path`, is queried/recovered before pricing, budget and request
 input gates that apply only to a new submit. A submit invocation creates at
-most one new request. A timeout or
-malformed submission
-without an ID is persisted as `SUBMISSION_STATUS_UNKNOWN` and is never
-resent automatically. Completed results are fetched before another submit;
+most one new request. Before POST it durably reserves cost and writes one
+`SUBMISSION_STATUS_UNKNOWN` record with a null ID. A returned ID updates that
+same record. A timeout, process interruption or malformed response without a
+durable ID remains unknown and is never resent automatically. Completed results are fetched before another submit;
 permanent validation failures retain only a safe error type.
+
+Node transport, Python `next-request`/`resume`, evaluation and assembly share a
+per-manifest lock covering the complete read, validation and update. Contention
+returns `RUN_LOCKED`; a known-dead owner can be recovered, but an active or
+unverifiable owner cannot. Publication flushes a temporary file before atomic
+replacement and synchronizes the directory where supported. The SDK submit
+path, including external wrappers, permits at most one POST to the selected
+model and rejects redirects. For direct Node invocation, the shared lock helper
+uses the resolved Python runtime, optionally bound by the absolute
+`TOWER_SPRITE_PYTHON_EXE` path. Keep unknown attempts and their reserved cost;
+recovering a lock is not permission to submit again.
 
 `safe_error_type` is restricted to the local categories `AbortError`,
 `InvalidSubmissionResponse`, `NetworkError`, `RESULT_VALIDATION_ERROR`,

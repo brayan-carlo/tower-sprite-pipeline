@@ -238,6 +238,18 @@ class NativeTaskTests(unittest.TestCase):
                 try:self.assertEqual(native.inspect(path)['state'],'PREPARATION_PENDING')
                 except WorkflowError as error:self.assertIn(error.code,('TASK_SCOPE_MISMATCH','TASK_STRATEGY_MISMATCH'))
                 self.assertEqual(before,{str(p):p.read_bytes() for p in path.parent.rglob('*') if p.is_file()})
+                child=subprocess.run([sys.executable,'-B','-c','''
+import os, sys
+from pathlib import Path
+from unittest.mock import patch
+import native_sprite_workflow as native
+link=os.link
+def interrupt(source,target):
+    link(source,target)
+    if Path(target).name=='prompt.txt':os._exit(47)
+with patch.object(os,'link',interrupt):native._load(sys.argv[1],recover_task=True)
+''',str(path)],cwd=Path(__file__).resolve().parent,capture_output=True,text=True,timeout=30)
+                self.assertEqual(child.returncode,47,child.stdout+child.stderr)
                 recovered=native.begin(path)
                 self.assertEqual(recovered['state'],'NATIVE_GENERATION_STARTED')
                 self.assertEqual(recovered['run_manifest'],str(path));self.assertEqual(recovered['attempt'],1)

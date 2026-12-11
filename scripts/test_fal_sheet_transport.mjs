@@ -299,6 +299,162 @@ test("known request resumes with GET only and downloads an authenticated-free PN
   assert.equal(complete.raw_sha256, sha(png(2048, 1024)));
 });
 
+const crashRequestId = "req_crash";
+const crashOutputUrl = "https://fal.media/crash-result.png";
+
+async function completedAfterCrash(url) {
+  const value = String(url);
+  if (value.endsWith("/status?logs=0")) return jsonResponse({ status: "COMPLETED" });
+  if (value.endsWith(`/requests/${crashRequestId}`)) {
+    return jsonResponse({ images: [{ url: crashOutputUrl }] });
+  }
+  if (value === crashOutputUrl) return new Response(png());
+  throw new Error("Unexpected fixture URL");
+}
+
+function hardKillTransport(dir, stage) {
+  const moduleUrl = new URL("./fal_sheet_transport.mjs", import.meta.url).href;
+  const code = `
+    import fs from "node:fs";
+    import path from "node:path";
+    import { runCommand } from ${JSON.stringify(moduleUrl)};
+    const [dir, stage] = process.argv.slice(1);
+    const pauseForKill = () => {
+      fs.writeSync(1, "READY\\n");
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+    };
+    if (stage === "state") {
+      const open = fs.openSync;
+      fs.openSync = function(file, ...args) {
+        // The state temporary is opened only while the state lock is owned.
+        if (typeof file === "string" && path.basename(file).startsWith(".job-state.")
+          && file.endsWith(".partial")) pauseForKill();
+        return open(file, ...args);
+      };
+    }
+    const fake = async (url, init) => {
+      const value = String(url);
+      if (stage === "submit" && init.method === "POST") pauseForKill();
+      if (value.endsWith("/status?logs=0")) return Response.json({ status: "COMPLETED" });
+      if (value.endsWith("/requests/${crashRequestId}")) {
+        return Response.json({ images: [{ url: ${JSON.stringify(crashOutputUrl)} }] });
+      }
+      if (stage === "download" && value === ${JSON.stringify(crashOutputUrl)}) pauseForKill();
+      throw new Error("Unexpected fixture request");
+    };
+    await runCommand("execute", dir, { key: "test-key", fetchImpl: fake, now: () => 1800000000001 });
+  `;
+  const env = Object.fromEntries(
+    ["SystemRoot", "WINDIR", "PATH", "USERPROFILE", "HOME", "TEMP", "TMP", "TOWER_SPRITE_PYTHON_EXE"]
+      .filter((name) => process.env[name] !== undefined)
+      .map((name) => [name, process.env[name]]),
+  );
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ["--input-type=module", "-e", code, dir, stage], {
+      env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
+    });
+    let ready = false;
+    let stdout = "";
+    let stderr = "";
+    const timeout = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new Error(`Child did not reach the ${stage} crash point`));
+    }, 20_000);
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+      if (!ready && stdout.includes("READY\n")) {
+        ready = true;
+        child.kill("SIGKILL");
+      }
+    });
+    child.stderr.on("data", (chunk) => { stderr += chunk; });
+    child.once("error", (error) => { clearTimeout(timeout); reject(error); });
+    child.once("close", (status, signal) => {
+      clearTimeout(timeout);
+      if (ready && signal === "SIGKILL") resolve(child.pid);
+      else reject(new Error(`No hard kill at ${stage}: ${status ?? signal} ${stderr}`));
+    });
+  });
+}
+
+for (const [stage, lockName] of [["state", ".job-state.lock"], ["download", ".download.lock"]]) {
+  test(`a hard kill during ${stage} leaves a known request recoverable with zero POST`, async (t) => {
+    const context = await fixture();
+    t.after(() => fs.rmSync(context.dir, { recursive: true, force: true }));
+    await price(context);
+    const submitted = await runCommand("execute", context.dir, {
+      key: "test-key", now: () => 1_800_000_000_001,
+      fetchImpl: async (_url, init) => init.method === "POST"
+        ? jsonResponse({ request_id: crashRequestId })
+        : jsonResponse({ status: "IN_QUEUE" }),
+    });
+    assert.equal(submitted.request_id, crashRequestId);
+    const childPid = await hardKillTransport(context.dir, stage);
+    const lockPath = path.join(context.dir, lockName);
+    const metadata = fs.readFileSync(lockPath, "utf8").trim();
+    const ownerPid = metadata.startsWith("{") ? JSON.parse(metadata).pid : Number(metadata);
+    assert.equal(ownerPid, childPid);
+    let posts = 0;
+    const resumed = await runCommand("execute", context.dir, {
+      key: "test-key", fetchImpl: (url, init) => {
+        if (init.method === "POST") posts += 1;
+        return completedAfterCrash(url);
+      },
+    });
+    assert.equal(resumed.state, "DOWNLOADED", resumed.block_reason);
+    assert.equal(resumed.request_id, crashRequestId);
+    assert.equal(resumed.raw_sha256, sha(png()));
+    assert.equal(posts, 0);
+    assert.equal(fs.existsSync(lockPath), false);
+  });
+}
+
+test("a hard kill after the submission claim without an ID stays unknown", async (t) => {
+  const context = await fixture();
+  t.after(() => fs.rmSync(context.dir, { recursive: true, force: true }));
+  await price(context);
+  await hardKillTransport(context.dir, "submit");
+  const claimPath = path.join(context.dir, "submission.claim");
+  const claim = fs.readFileSync(claimPath);
+  let requests = 0;
+  const resumed = await runCommand("execute", context.dir, {
+    key: "test-key", fetchImpl: () => { requests += 1; throw new Error("Unexpected request"); },
+  });
+  assert.equal(resumed.state, "SUBMISSION_STATUS_UNKNOWN");
+  assert.equal(requests, 0);
+  assert.deepEqual(fs.readFileSync(claimPath), claim);
+});
+
+test("an unavailable lock runtime blocks before creating the first submission claim", async (t) => {
+  const context = await fixture();
+  t.after(() => fs.rmSync(context.dir, { recursive: true, force: true }));
+  await price(context);
+  const previous = process.env.TOWER_SPRITE_PYTHON_EXE;
+  let requests = 0;
+  const execute = () => runCommand("execute", context.dir, {
+    key: "test-key", now: () => 1_800_000_000_001,
+    fetchImpl: async (_url, init) => {
+      requests += 1;
+      return init.method === "POST"
+        ? jsonResponse({ request_id: "req_lock_runtime" })
+        : jsonResponse({ status: "IN_QUEUE" });
+    },
+  });
+  try {
+    process.env.TOWER_SPRITE_PYTHON_EXE = path.join(context.dir, process.platform === "win32" ? "python.exe" : "python3");
+    const blocked = await execute();
+    assert.equal(blocked.block_reason, "STATE_LOCKED");
+    assert.equal(blocked.retry_safe, true);
+    assert.equal(requests, 0);
+    assert.equal(fs.existsSync(path.join(context.dir, "submission.claim")), false);
+  } finally {
+    if (previous === undefined) delete process.env.TOWER_SPRITE_PYTHON_EXE;
+    else process.env.TOWER_SPRITE_PYTHON_EXE = previous;
+  }
+  assert.equal((await execute()).state, "IN_QUEUE");
+  assert.equal(requests, 2);
+});
+
 test("source, config, and downloaded raw tampering block without POST", async (t) => {
   await t.test("source", async () => {
     const context = await fixture(); await price(context); fs.appendFileSync(context.config.source.path, "x");

@@ -1,6 +1,8 @@
 """Offline lifecycle tests. Fixture processing uses the actual native image code."""
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -111,16 +113,33 @@ class NativeWorkflowTests(unittest.TestCase):
             workflow.ingest(p, self.root/'reencoded.png', 'same pixels reencoded by fixture')
 
     def test_revision_recovers_after_manifest_write_interruption(self):
-        r = self.generated(); p = r['run_manifest']
-        workflow.review(p, self.report(r, 'motion'))
-        feedback = 'Correct the gathered phase before trying another review.'
-        with patch.object(workflow, 'atomic_json', side_effect=OSError('simulated crash')):
-            with self.assertRaises(OSError):
-                workflow.revise(p, feedback)
-        self.assertEqual(workflow.inspect(p)['state'], 'VISUAL_REJECTED')
-        r = workflow.revise(p, feedback)
-        self.assertEqual(r['attempt'], 2)
-        self.assertEqual(workflow.begin(p)['state'], 'NATIVE_GENERATION_STARTED')
+        for boundary in ('manifest', 'prompt_publication'):
+            with self.subTest(boundary=boundary):
+                r = self.generated(); p = r['run_manifest']
+                workflow.review(p, self.report(r, 'motion'))
+                feedback = 'Correct the gathered phase before trying another review.'
+                if boundary == 'manifest':
+                    with patch.object(workflow, 'atomic_json', side_effect=OSError('simulated crash')):
+                        with self.assertRaises(OSError):
+                            workflow.revise(p, feedback)
+                else:
+                    child = subprocess.run([sys.executable, '-B', '-c', '''
+import os, sys
+from pathlib import Path
+from unittest.mock import patch
+import native_sprite_workflow as native
+link = os.link
+def interrupt(source, target):
+    link(source, target)
+    if Path(target).name == 'prompt.txt': os._exit(47)
+with patch.object(os, 'link', interrupt): native.revise(sys.argv[1], sys.argv[2])
+''', str(p), feedback], cwd=Path(__file__).resolve().parent,
+                        capture_output=True, text=True, timeout=30)
+                    self.assertEqual(child.returncode, 47, child.stdout + child.stderr)
+                self.assertEqual(workflow.inspect(p)['state'], 'VISUAL_REJECTED')
+                r = workflow.revise(p, feedback)
+                self.assertEqual(r['attempt'], 2)
+                self.assertEqual(workflow.begin(p)['state'], 'NATIVE_GENERATION_STARTED')
 
     def test_stale_review_and_inconsistent_state_are_rejected(self):
         r = self.generated(); p = r['run_manifest']; report = self.report(r)

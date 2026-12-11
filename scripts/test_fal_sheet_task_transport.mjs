@@ -150,7 +150,7 @@ test('managed H3 multiplies source decimal .29 by six exactly with integer cap',
 
 test('fixed Python subprocess isolates secrets and rejects oversized or malformed stdout before POST',async()=>{
   const installation=fs.mkdtempSync(path.join(os.tmpdir(),'transport-install-'));
-  for(const file of ['fal_sheet_transport.mjs','sheet_video_metadata.mjs'])fs.copyFileSync(new URL(file,import.meta.url),path.join(installation,file));
+  for(const file of ['fal_sheet_transport.mjs','sheet_video_metadata.mjs','transport_lock.mjs','transport_lock.py'])fs.copyFileSync(new URL(file,import.meta.url),path.join(installation,file));
   const {pathToFileURL}=await import('node:url');const isolated=await import(pathToFileURL(path.join(installation,'fal_sheet_transport.mjs')).href);
   const script=path.join(installation,'sprite_task_bridge.py');
   const healthy=`import json,sys,os\np=json.load(sys.stdin)\nassert not any(k in os.environ for k in ['FAL_KEY','PYTHONPATH','PYTHONHOME','NODE_OPTIONS'])\nc=json.load(open(os.path.join(p['job_dir'],'config.json')))['authorization']['task_context']\ncommand=sys.argv[1]\nr=dict(state='CONTEXT_VERIFIED' if command=='check-context' else 'SUBMISSION_AUTHORIZED',task_id=c['task_ref']['task_id'],target_id=c['task_ref']['target_id'],run_id=c['run_id'],attempt_id=c['attempt_id'],operation_id=c['operation_id'],config_sha256=p['config_sha256'],config_file_sha256=p['config_file_sha256'],binding_sha256='c'*64,provider_request_id=None,submission_started=command=='before-submit',status='held',outcome_status=None)\nif command=='before-submit':r['submit_allowed']=True\nprint(json.dumps(r))\n`;
@@ -677,7 +677,7 @@ test('endpoint bridge marker token mismatch leaves no claim and no POST',async()
 });
 
 test('endpoint fixed Python subprocess uses v2 identity and sanitized environment and rejects malformed response',async()=>{
-  const installation=fs.mkdtempSync(path.join(os.tmpdir(),'endpoint-install-'));for(const file of ['fal_sheet_transport.mjs','sheet_video_metadata.mjs'])fs.copyFileSync(new URL(file,import.meta.url),path.join(installation,file));const {pathToFileURL}=await import('node:url');const isolated=await import(pathToFileURL(path.join(installation,'fal_sheet_transport.mjs')).href);const script=path.join(installation,'sprite_task_bridge.py');
+  const installation=fs.mkdtempSync(path.join(os.tmpdir(),'endpoint-install-'));for(const file of ['fal_sheet_transport.mjs','sheet_video_metadata.mjs','transport_lock.mjs','transport_lock.py'])fs.copyFileSync(new URL(file,import.meta.url),path.join(installation,file));const {pathToFileURL}=await import('node:url');const isolated=await import(pathToFileURL(path.join(installation,'fal_sheet_transport.mjs')).href);const script=path.join(installation,'sprite_task_bridge.py');
   const healthy=`import json,sys,os\np=json.load(sys.stdin)\nassert not any(k in os.environ for k in ['FAL_KEY','PYTHONPATH','PYTHONHOME','NODE_OPTIONS'])\nc=json.load(open(os.path.join(p['job_dir'],'config.json')))['authorization']['task_context']\ncmd=sys.argv[1]\nassert p['schema']==('sprite_transport_context_v2' if cmd=='check-context' else 'sprite_before_submit_v2')\nif cmd=='before-submit':assert p['experiment_state_sha256']=='7'*64\nr=dict(schema='sprite_transport_context_result_v2',state='CONTEXT_VERIFIED' if cmd=='check-context' else 'SUBMISSION_AUTHORIZED',task_id=c['task_ref']['task_id'],target_id=c['task_ref']['target_id'],run_id=c['run_id'],attempt_id=c['attempt_id'],operation_id=c['operation_id'],config_sha256=p['config_sha256'],config_file_sha256=p['config_file_sha256'],input_set_sha256=p['input_set_sha256'],binding_sha256='c'*64,experiment_state_sha256=('7' if cmd=='check-context' else '8')*64,provider_request_id=None,submission_started=cmd=='before-submit',status='held',outcome_status=None)\nif cmd=='before-submit':r['submit_allowed']=True\nprint(json.dumps(r))\n`;
   const previous=Object.fromEntries(['FAL_KEY','PYTHONPATH','PYTHONHOME','NODE_OPTIONS'].map(k=>[k,process.env[k]]));
   try{for(const key of Object.keys(previous))process.env[key]='private-test-must-not-propagate';for(const [body,expected]of [[healthy,'IN_QUEUE'],["print('{} {}')\n",'BLOCKED']]){fs.writeFileSync(script,body);const c=endpointFixture();await endpointPrice(c);let posts=0;const r=await isolated.runCommand('execute',c.dir,{key:'fake',now:()=>NOW+1,fetchImpl:async(_u,i)=>i.method==='POST'?(posts++,json({request_id:'fixed-v2'})):json({status:'IN_QUEUE'})});assert.equal(r.state,expected,r.block_reason);assert.equal(posts,expected==='IN_QUEUE'?1:0);}}finally{for(const[k,v]of Object.entries(previous)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
@@ -987,10 +987,31 @@ test('Seedream capture replay blocks conflicting known-state URLs/claim receipt 
   }
   const c=seedreamFixture();await seedreamDownload(c);fs.appendFileSync(path.join(c.dir,'provider-raw.bin'),'changed');let requests=0;const r=await runCommand('execute',c.dir,{key:'fake',taskBridge:endpointBridge(c,{id:'seedream-id',started:true}),fetchImpl:async()=>{requests++;}});assert.equal(r.state,'BLOCKED');assert.equal(requests,0);
 });
-test('Seedream capture publication rechecks state identity under the lock and preserves a concurrent conflict',async()=>{
-  const c=seedreamFixture();const open=fs.openSync;let injected=false;
-  try{fs.openSync=function(file,...args){if(!injected && file===path.join(c.dir,'.job-state.lock') && fs.existsSync(path.join(c.dir,'capture','complete.json'))){injected=true;const target=path.join(c.dir,'job-state.json'),state=JSON.parse(fs.readFileSync(target));state.request_id='conflicting-id';fs.writeFileSync(target,encoded(state));}return open(file,...args);};const {response}=await seedreamDownload(c);assert.equal(response.state,'BLOCKED');}finally{fs.openSync=open;}
-  assert.equal(injected,true);assert.equal(JSON.parse(fs.readFileSync(path.join(c.dir,'job-state.json'))).request_id,'conflicting-id');
+test('Seedream capture publication rechecks state identity under the lock and preserves a concurrent conflict', async () => {
+  const c = seedreamFixture();
+  const completePath = path.join(c.dir, 'capture', 'complete.json');
+  const statePath = path.join(c.dir, 'job-state.json');
+  const link = fs.linkSync;
+  let injected = false;
+  try {
+    fs.linkSync = function(source, destination) {
+      link(source, destination);
+      if (destination === completePath) {
+        // A preceding writer updates state after publication but before the
+        // capture is restored and reconciled against the current disk state.
+        const current = JSON.parse(fs.readFileSync(statePath));
+        current.request_id = 'conflicting-id';
+        fs.writeFileSync(statePath, encoded(current));
+        injected = true;
+      }
+    };
+    const { response } = await seedreamDownload(c);
+    assert.equal(response.block_reason, 'SEEDREAM_CAPTURE_CONFLICT');
+  } finally {
+    fs.linkSync = link;
+  }
+  assert.equal(injected, true);
+  assert.equal(JSON.parse(fs.readFileSync(statePath)).request_id, 'conflicting-id');
 });
 
 async function replaySeedreamCapture(c) {
@@ -1207,7 +1228,10 @@ test('regional schema canonical pin accepts only equivalent serialization',()=>{
 test('regional schema strict JSON guard rejects ambiguity without flagging strings or independent objects',async t=>{
  // Export a private helper only in a TEMP test copy; no production API/flag.
  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'regional-schema-guard-'));t.after(()=>{assert.equal(path.dirname(path.resolve(temp)),path.resolve(os.tmpdir()));assert.ok(path.basename(temp).startsWith('regional-schema-guard-'));fs.rmSync(temp,{recursive:true});});
- const source=fs.readFileSync(new URL('./fal_sheet_transport.mjs',import.meta.url),'utf8').replace('"./sheet_video_metadata.mjs"',JSON.stringify(new URL('./sheet_video_metadata.mjs',import.meta.url).href));
+ let source=fs.readFileSync(new URL('./fal_sheet_transport.mjs',import.meta.url),'utf8');
+ for (const dependency of ['./sheet_video_metadata.mjs', './transport_lock.mjs']) {
+   source=source.replace(JSON.stringify(dependency),JSON.stringify(new URL(dependency,import.meta.url).href));
+ }
  const moduleFile=path.join(temp,'transport.mjs');fs.writeFileSync(moduleFile,source+'\nexport {regionalSchemaDocument};\n');const {regionalSchemaDocument:parse}=await import(pathToFileURL(moduleFile));
  const valid=JSON.stringify({a:1,nested:{a:2},items:[{a:3},{a:4}],text:'{"a":1,"a":2} [ ] : "quoted" \\ tail 1e400 -1e400 1e-400 1.00000000000000001'});assert.deepEqual(parse(Buffer.from(valid)),JSON.parse(valid));
  const own=parse(Buffer.from('{"__proto__":{"own":true},"constructor":1}'));assert.ok(Object.hasOwn(own,'__proto__'));assert.equal(own.__proto__.own,true);assert.equal(Object.getPrototypeOf(own),Object.prototype);

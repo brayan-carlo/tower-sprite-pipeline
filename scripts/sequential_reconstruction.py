@@ -11,12 +11,24 @@ from uuid import uuid4
 from collections import deque
 from collections.abc import Mapping
 from pathlib import Path
+from contextlib import contextmanager
+from transport_lock import transport_lock, manifest_lock_path, TransportLockError
+from sheet_workflow_state import atomic_json, sync_directory
 
 from PIL import Image, ImageChops, ImageDraw
 
 
 class PipelineBlocked(RuntimeError):
     pass
+
+
+@contextmanager
+def _manifest_transaction(manifest_path):
+    try:
+        with transport_lock(manifest_lock_path(manifest_path)):
+            yield
+    except TransportLockError:
+        raise PipelineBlocked("RUN_LOCKED") from None
 
 
 REQUIRED_FIELDS = frozenset(
@@ -178,13 +190,14 @@ def chroma_distance_mask(
 ) -> Image.Image:
     threshold_squared = CHROMA_RGB_DISTANCE_MAX * CHROMA_RGB_DISTANCE_MAX
     mask = Image.new("L", rgba.size, 0)
+    pixels = rgba.get_flattened_data() if hasattr(rgba, "get_flattened_data") else rgba.getdata()
     mask.putdata(
         [
             255
             if sum((pixel[channel] - chroma[channel]) ** 2 for channel in range(3))
             <= threshold_squared
             else 0
-            for pixel in rgba.get_flattened_data()
+            for pixel in pixels
         ]
     )
     return mask
@@ -194,7 +207,7 @@ def flood_from_edges(candidates: Image.Image) -> Image.Image:
     if candidates.mode != "L":
         candidates = candidates.convert("L")
     width, height = candidates.size
-    candidate_values = bytes(candidates.get_flattened_data())
+    candidate_values = candidates.tobytes()
     visited = bytearray(width * height)
     pending = deque()
 
@@ -957,11 +970,8 @@ def _run_destination(run_dir: Path, relative: str) -> Path:
 
 
 def _write_json_atomic(path: Path, value: dict) -> None:
-    temporary_path = path.with_suffix(path.suffix + ".tmp")
-    temporary_path.write_text(
-        json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
-    temporary_path.replace(path)
+    atomic_json(path, value)
+    sync_directory(Path(path).parent)
 
 
 def _frame_record(run_manifest: dict, frame_index: int) -> dict | None:
@@ -1343,6 +1353,15 @@ def _completed_evaluation_request(
 
 
 def record_evaluation(run_dir: Path, frame_index: int, raw_path: Path) -> dict:
+    run_dir = Path(run_dir).resolve()
+    manifest_path = _run_destination(run_dir, "reports/run_manifest.json")
+    preliminary, _ = _read_run_manifest(manifest_path)
+    _require_prepared_run(preliminary["normalized_input"], run_dir)
+    with _manifest_transaction(manifest_path):
+        return _record_evaluation_locked(run_dir, frame_index, raw_path)
+
+
+def _record_evaluation_locked(run_dir: Path, frame_index: int, raw_path: Path) -> dict:
     run_dir = Path(run_dir).resolve()
     run_manifest_path = _run_destination(run_dir, "reports/run_manifest.json")
     try:
@@ -1802,6 +1821,12 @@ def _ready_report(run_dir: Path, run_manifest: dict, sequence: dict) -> dict:
 
 
 def assemble_outputs(run_dir: Path, manifest: dict) -> dict:
+    run_dir = _require_prepared_run(manifest, Path(run_dir).resolve())
+    with _manifest_transaction(_run_destination(run_dir, "reports/run_manifest.json")):
+        return _assemble_outputs_locked(run_dir, manifest)
+
+
+def _assemble_outputs_locked(run_dir: Path, manifest: dict) -> dict:
     run_dir = _require_prepared_run(manifest, Path(run_dir).resolve())
     run_manifest_path = _run_destination(run_dir, "reports/run_manifest.json")
     try:
@@ -2475,6 +2500,14 @@ def _request_cli_payload(request: dict | None, run: dict, output: Path) -> dict:
 
 
 def _execute_cli(arguments: argparse.Namespace) -> dict:
+    if arguments.command in {"next-request", "resume"}:
+        _read_run_manifest(Path(arguments.run_manifest))
+        with _manifest_transaction(Path(arguments.run_manifest).resolve()):
+            return _execute_cli_locked(arguments)
+    return _execute_cli_locked(arguments)
+
+
+def _execute_cli_locked(arguments: argparse.Namespace) -> dict:
     if arguments.command == "validate":
         return {"state": "VALID", "manifest": validate_manifest(Path(arguments.manifest))}
     if arguments.command == "prepare":

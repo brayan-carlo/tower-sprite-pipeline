@@ -13,11 +13,11 @@ def _box(box,size):
     return tuple(box)
 
 
-def _poses(spec, rule, ambient_frame):
+def _poses(spec, rule):
     if "poses" not in rule:
-        for index, phase in enumerate(PHASES):
-            direction = DIRECTIONS[(ambient_frame + 2 * index) % len(DIRECTIONS)]
-            yield direction, phase, spec["timing_ms"][phase] // 2
+        for direction in DIRECTIONS:
+            for phase in PHASES:
+                yield direction, phase, spec["timing_ms"][phase] // 2
         return
     for entry in rule["poses"]:
         direction, phase, frame = entry["direction"], entry["phase"], entry["frame"]
@@ -33,15 +33,15 @@ def _fixed_foreground(spec, rule, tracks):
     if rule.get("occluder") == "mechanism":
         if "occluder_track" in rule:
             raise ValueError("Elegí un solo elemento de oclusión")
-        return None
+        return None, None
     if "occluder_track" in rule:
         wall = tracks.get(rule["occluder_track"])
         if not wall or wall["id"] == rule["track"] or len(wall["frames"]) != 1:
             raise ValueError("El marco intermedio debe ser otra pista fija de un cuadro")
-        return wall["frames"][0]
+        return wall["frames"][0], wall.get("direction")
     if "occluder" in rule or not spec.get("front"):
         raise ValueError("La revisión requiere el primer plano, un marco intermedio o el mecanismo")
-    return spec["front"]
+    return spec["front"], None
 
 
 def _inspect_rule(package, rule, tracks):
@@ -49,7 +49,11 @@ def _inspect_rule(package, rule, tracks):
     track = tracks.get(rule["track"])
     if track is None:
         raise ValueError(f"Pista de oclusión ausente: {rule['track']}")
-    foreground = _fixed_foreground(spec, rule, tracks)
+    foreground, foreground_direction = _fixed_foreground(spec, rule, tracks)
+    poses = [(direction, phase, ms) for direction, phase, ms in _poses(spec, rule)
+             if track.get("direction", direction) == direction
+             and foreground_direction in (None, direction)]
+    sampled_frames = track["frames"] if poses else ()
     size = tuple(spec["size"])
     x, y, r, b = _box(rule["box"], size)
     wx, wy, wr, wb = _box(rule.get("window", [0, 0, *size]), size)
@@ -60,11 +64,11 @@ def _inspect_rule(package, rule, tracks):
     other = Package(dict(spec, ambient=[a for a in spec["ambient"] if a["id"] != track["id"]]), package.images)
     backgrounds = [Image.new("RGBA", size, color) for color in ("#243037", "#dfd8ca")]
 
-    for index, name in enumerate(track["frames"]):
+    for index, name in enumerate(sampled_frames):
         raw = np.asarray(package.images[name].getchannel("A"))
         target = raw[y:b, x:r]
         t = index * track["frame_ms"]
-        for direction, phase, ms in _poses(spec, rule, index):
+        for direction, phase, ms in poses:
             pose = pose_at(spec, direction, phase, ms)
             front = np.asarray(package.images[foreground or pose["file"]].getchannel("A"), dtype=np.int16)
             solid = front[y:b, x:r]
@@ -89,7 +93,7 @@ def _inspect_rule(package, rule, tracks):
                 visible_peak = max(visible_peak, int(np.count_nonzero(window & (delta[wy:wb, wx:wr] > 12))))
 
     crossed = int(np.count_nonzero(occupied & cleared))
-    return dict(id=rule["id"], track=rule["track"], box=list(rule["box"]), sampled_frames=len(track["frames"]),
+    return dict(id=rule["id"], track=rule["track"], box=list(rule["box"]), sampled_frames=len(sampled_frames),
                 crossed_pixels=crossed, hidden_peak=hidden_peak, painted_over=painted_over,
                 visible_in_opening=visible_peak, first_failure=wrong_example,
                 passed=bool(crossed and hidden_peak and visible_peak and not painted_over))

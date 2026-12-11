@@ -1,6 +1,41 @@
 # Publication validation
 
-## 11 December 2026 update
+## 11 December 2026 reliability corrections
+
+The six corrections cover shared Node/Python manifest locking, abandoned-lock recovery, atomic budget event publication, directional turret occlusion, local GIF palette preservation and Unity patrol support when mirrored. The public copy preserves its existing gallery references and optional-fixture handling. The corrected runtime and regression files match the reviewed installed skill.
+
+Offline checks use Python 3.12.16, Pillow 13.0.0, NumPy 2.3.5, Node.js 24.24.0, FFmpeg 7.1, external PyYAML 6.0.4 and the pinned `@fal-ai/client` 1.10.1. Python and Node network guards block external requests. SDK tests exercise the real client with simulated `fetch`, including network failure, HTTP 503, redirects and interrupted response bodies. No paid generation is part of these checks.
+
+The regression cases include real process termination, concurrent Node/Python access, live and abandoned locks, legacy PID-only locks, competing recovery, release with a wrong token, interrupted event publication and recovery of a lagging ledger head. The 32-pixel occlusion defect is rejected by both review and export; the correctly placed track passes. GIF cases cover grayscale and local palettes, transparency, timing, loop metadata and disposal methods 1, 2 and 3. C# tests execute centered and offset support points, an initially flipped sprite and repeated direction changes.
+
+| Check on the public checkout | Result |
+| --- | --- |
+| Complete Python discovery, 77 modules | 1,595 tests: 1,585 passed, 10 skipped, no failures or errors. The three partitions matched independent discovery with no duplicate IDs. |
+| Node transport suites | 173 passed, no skips or failures. |
+| GIF importer on Pillow 10.4.0 and 13.0.0 | All 11 GIF import cases passed on each version. The 13.0.0 cases are included in full Python discovery. |
+| Public gallery rebuild | All four examples passed with their native dimensions, eight poses, cadence and playback mode. |
+
+Four Python skips require Windows symlink privileges. Two require official Unity tools or references; the remaining four need the original ogre artwork (one), private wolf artwork (two) or a recorded provider response (one). These optional inputs are separate from the automated support-point checks. The installed development copy has a different fixture inventory; these counts apply to the public checkout.
+
+### Reproduce the corrections
+
+Keep test dependencies in an external environment. Set `TOWER_SPRITE_PYTHON_EXE` to its Python executable when Node cannot discover the required interpreter. `TOWER_SPRITE_TEST_SDK_ROOT` points to the external directory containing `node_modules/@fal-ai/client` at the pinned version. Install PyYAML in that environment to include Unity YAML checks. Run `test_local_gif_palettes` and `test_local_animation_import` in separate Pillow 10.4.0 and 13.0.0 environments; the decoder adapter uses an internal Pillow method.
+
+```sh
+python -B -m unittest discover -v -s scripts -p "test_*.py"
+node --test scripts/test_fal_sheet_transport.mjs scripts/test_fal_sheet_task_transport.mjs
+python -B examples/build.py --check
+```
+
+For bounded memory, Python discovery can be partitioned by whole module across separate processes. The combined test IDs must match unrestricted discovery exactly, with no duplicate cases. These commands use test transports; provider credentials are unnecessary.
+
+### Remaining engine acceptance
+
+Visual validation in the Unity Editor is pending for these corrections. Import a generated test package into an isolated 2D project and inspect the enemy's support point in both directions. With an offset support, verify local X changes from `0.15` to `-0.15`, while Y/Z and the world support position stay stable. Repeat with a centered support, start with `flipX` enabled and reverse direction repeatedly. Preserve the target Transform and patrol route. Automated C# execution is recorded separately from an observed Editor Play pass.
+
+Interruption guarantees were checked against process death. They do not establish power-loss durability on systems that cannot complete directory synchronization.
+
+## Earlier 11 December 2026 update
 
 This update adds turret articulation, eight-direction tracking, directional ambient tracks, native Unity export and managed video continuity checks. Publication checks run from an isolated checkout on Windows, with provider calls replaced by test transports and outbound network guards. No paid generation is part of publication verification.
 

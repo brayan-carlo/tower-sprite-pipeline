@@ -5,6 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { readMp4Metadata } from "./sheet_video_metadata.mjs";
+import { acquireTransportLock, releaseTransportLock } from "./transport_lock.mjs";
 
 const API_PRICING_URL = "https://api.fal.ai/v1/models/pricing";
 const NANO_PUBLIC_URL = "https://fal.ai/models/fal-ai/nano-banana-2/edit";
@@ -991,21 +992,14 @@ function readState(root) {
   return readJsonFile(candidate, "STATE_INVALID").value;
 }
 
+function acquireStateLock(lock) {
+  try { return acquireTransportLock(lock); }
+  catch { throw failure("STATE_LOCKED", true); }
+}
+
 function writeState(root, next) {
   const lock = path.join(root, ".job-state.lock");
-  let lockDescriptor;
-  const deadline = Date.now() + 2_000;
-  while (lockDescriptor === undefined) {
-    try {
-      lockDescriptor = fs.openSync(lock, "wx");
-      fs.writeFileSync(lockDescriptor, `${process.pid}\n`);
-      fs.fsyncSync(lockDescriptor);
-      fsyncDirectory(root);
-    } catch (error) {
-      if (error?.code !== "EEXIST" || Date.now() >= deadline) throw failure("STATE_LOCKED", true);
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
-    }
-  }
+  const lease = acquireStateLock(lock);
   try {
     const current = readState(root);
     if (next.state === "SEEDREAM_CAPTURED" && current && (
@@ -1027,8 +1021,7 @@ function writeState(root, next) {
     fsyncDirectory(root);
     return next;
   } finally {
-    fs.closeSync(lockDescriptor);
-    try { fs.unlinkSync(lock); fsyncDirectory(root); } catch {}
+    releaseTransportLock(lock, lease);
   }
 }
 
@@ -2407,11 +2400,9 @@ async function download(context, fetchImpl, url, state, completed = null) {
   const finalPath = path.join(context.root, video ? "raw.mp4" : "raw.png");
   const partialPath = path.join(context.root, video ? ".raw.mp4.partial" : ".raw.png.partial");
   const downloadLock = path.join(context.root, ".download.lock");
-  let lockDescriptor;
-  try {
-    lockDescriptor = fs.openSync(downloadLock, "wx");
-    fs.writeFileSync(lockDescriptor, `${process.pid}\n`); fs.fsyncSync(lockDescriptor); fsyncDirectory(context.root);
-  } catch { if (lockDescriptor !== undefined) fs.closeSync(lockDescriptor); throw failure("DOWNLOAD_IN_PROGRESS", true); }
+  let lease;
+  try { lease = acquireTransportLock(downloadLock, { timeoutMs: 0 }); }
+  catch { throw failure("DOWNLOAD_IN_PROGRESS", true); }
   try {
     const response = await fetchResponse(fetchImpl, url, { method: "GET", headers: {} }, 30_000, "DOWNLOAD_FAILED");
     if (!response.ok) throw failure("DOWNLOAD_FAILED", true);
@@ -2454,8 +2445,7 @@ async function download(context, fetchImpl, url, state, completed = null) {
     }
     return writeState(context.root, { ...state, state: "DOWNLOADED", raw_path: finalPath, raw_sha256: digest, downloaded_at: new Date().toISOString(), ...(context.endpoint?{raw_metadata:rawMetadata}:{}) });
   } finally {
-    fs.closeSync(lockDescriptor);
-    try { fs.unlinkSync(downloadLock); fsyncDirectory(context.root); } catch {}
+    releaseTransportLock(downloadLock, lease);
   }
 }
 
@@ -2550,6 +2540,10 @@ async function execute(context, fetchImpl, key, now, taskBridge) {
   if (typeof key !== "string" || key.trim() === "") throw failure("KEY_SETUP_REQUIRED", true);
   const receipt = receiptForExecute(context, now());
   if (receipt.estimated_cost_usd > context.config.max_cost_usd) throw failure("COST_CAP_EXCEEDED");
+  // Check the shared lock before recording a durable submission marker.
+  const stateLock = path.join(context.root, ".job-state.lock");
+  const lease = acquireStateLock(stateLock);
+  if (!releaseTransportLock(stateLock, lease)) throw failure("STATE_LOCKED", true);
   if (context.managed) {
     const permission = await verifiedTaskBridge(context, "before-submit", taskBridge, receipt, context.regional ? ledger?.regional_state_sha256 : ledger?.experiment_state_sha256);
     if (context.directional) {
