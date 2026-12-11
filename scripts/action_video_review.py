@@ -2,11 +2,18 @@
 from pathlib import Path
 
 from sheet_workflow_state import WorkflowError, encoded, new_or_identical, read_json, scope_sha, sha_file
+from sprite_video_models import CONTINUITY as CONTINUITY_POLICY
 
 
 REQUIRED = "RAW_REVIEW_REQUIRED"
 APPROVED = "RAW_APPROVED"
 REJECTED = "RAW_REJECTED"
+CONTINUITY_ASPECTS = {
+    "identity": "Follow a named visible marking, contour or material through both poses and any occlusion.",
+    "support": "Trace a contact, attachment, or the path of a freely moving feature against a source landmark.",
+    "camera": "Compare framing, viewpoint and apparent scale using a stable reference at comparable angles.",
+    "phase": "Describe the movement or hold between these poses, including impact, recovery or loop closure when present.",
+}
 
 
 def applies(manifest):
@@ -123,6 +130,19 @@ def candidate(manifest, attempt):
     return directory, selection
 
 
+def _selected_frame_paths(directory, selection):
+    if selection is None:
+        return []
+    count = len(selection["analysis_frame_indices"])
+    paths = [directory / f"frame-{ordinal:02d}.png" for ordinal in range(1, count + 1)]
+    digests = selection.get("frame_sha256")
+    if (not isinstance(digests, list) or len(digests) != len(paths)
+            or any(not path.is_file() or path.is_symlink() or sha_file(path) != digest
+                   for path, digest in zip(paths, digests))):
+        raise WorkflowError("RAW_SELECTION_TAMPERED")
+    return [str(path) for path in paths]
+
+
 def context(manifest, attempt):
     request = manifest["request"]
     profile = request["motion_profile"]
@@ -144,7 +164,10 @@ def context(manifest, attempt):
     directory, selection = candidate(manifest, attempt)
     basis = dict(scope=manifest["authorization_scope_sha256"], attempt=attempt["index"],
                  preview=scope_sha(preview), candidate=attempt.get("raw_candidate"))
-    if profile["schema"] == "directional_action_v1":
+    continuity = request.get("continuity_policy") == CONTINUITY_POLICY
+    if continuity:
+        basis.update(continuity_policy=CONTINUITY_POLICY, loop=request["loop"])
+    if continuity or profile["schema"] == "directional_action_v1":
         basis["motion_profile_sha256"] = scope_sha(profile)
     target = scope_sha(basis)
     evidence = dict(target_sha256=target, raw_path=attempt["jobs"]["primary"]["raw_path"],
@@ -153,10 +176,21 @@ def context(manifest, attempt):
                 selection_grid=str(directory / "sample-grid.png") if directory else None,
                 proposal_issue=attempt.get("sample_proposal_issue"), phases=[p["id"] for p in profile["phases"]],
                 checks=[c["id"] for c in profile["checks"]], scale_anchors=profile["subject"]["scale_anchors"])
-    if profile["schema"] in ("directional_action_v1", "background_layer_motion_v1"):
+    if continuity:
+        indices = evidence["frame_indices"]
+        if selection and not _indices_valid(indices, evidence["frame_count"], request["frames"]):
+            raise WorkflowError("RAW_SELECTION_TAMPERED")
+        pairs = [[first, second] for first, second in zip(indices, indices[1:])]
+        if pairs and request["loop"]:
+            pairs.append([indices[-1], indices[0]])
+        evidence["continuity"] = dict(policy=CONTINUITY_POLICY, pairs=pairs, aspects=CONTINUITY_ASPECTS.copy())
+        evidence["selected_frame_paths"] = _selected_frame_paths(directory, selection)
+        evidence["frame_ms"] = request["frame_ms"]
+        evidence["source_observations"] = profile["subject"]
+    if continuity or profile["schema"] in ("directional_action_v1", "background_layer_motion_v1"):
         evidence["check_descriptions"] = {c["id"]: c["description"] for c in profile["checks"]}
         evidence["phase_descriptions"] = {p["id"]: p["description"] for p in profile["phases"]}
-        if profile["action"] == "walk_turn":
+        if profile["schema"] == "directional_action_v1" and profile["action"] == "walk_turn":
             evidence["turn_views"] = turn_views(profile)
     for field in ("free_arm", "equipment_span", "appearance"):
         if field in profile["subject"]:
@@ -170,6 +204,39 @@ def context(manifest, attempt):
 
 def _note(text):
     return isinstance(text, str) and 6 <= len(text.strip()) <= 1200
+
+
+def _transition_defects(continuity, report):
+    """A pass covers the selected playback in order. A reject can point to its first observed break."""
+    pairs = continuity["pairs"]
+    aspects = continuity["aspects"].keys()
+    rows = report.get("transitions", [])
+    passing = report["decision"] == "pass"
+    if not isinstance(rows, list) or (passing and (not pairs or len(rows) != len(pairs))):
+        raise WorkflowError("RAW_CONTINUITY_INCOMPLETE")
+    observed = []
+    defects = set()
+    for row in rows:
+        if not isinstance(row, dict) or row.keys() - aspects - {"frames", "failed"}:
+            raise WorkflowError("RAW_CONTINUITY_INVALID")
+        frames = row.get("frames")
+        if (not isinstance(frames, list) or len(frames) != 2 or any(type(i) is not int for i in frames)
+                or frames not in pairs or frames in observed):
+            raise WorkflowError("RAW_CONTINUITY_PAIR_MISMATCH")
+        observed.append(frames)
+        failed = row.get("failed", [])
+        if (not isinstance(failed, list) or any(not isinstance(name, str) or name not in aspects for name in failed)
+                or len(failed) != len(set(failed))):
+            raise WorkflowError("RAW_CONTINUITY_INVALID")
+        present = row.keys() & aspects
+        if not present or not set(failed) <= present or not all(_note(row[name]) for name in present):
+            raise WorkflowError("RAW_CONTINUITY_INVALID")
+        if passing and (present != aspects or len({row[name].strip().casefold() for name in present}) == 1):
+            raise WorkflowError("RAW_CONTINUITY_INCOMPLETE")
+        defects.update("raw_motion:continuity_" + name for name in failed)
+    if observed != [pair for pair in pairs if pair in observed]:
+        raise WorkflowError("RAW_CONTINUITY_PAIR_MISMATCH")
+    return defects
 
 
 def turn_views(profile):
@@ -200,11 +267,13 @@ def validate(manifest, attempt, report):
     if not isinstance(report, dict) or report.get("target_sha256") != evidence["target_sha256"]:
         raise WorkflowError("RAW_REVIEW_STALE")
     decision = report.get("decision")
-    checks = report.get("checks")
-    if decision not in {"pass", "reject"} or not isinstance(checks, dict) or not checks or set(checks) - set(evidence["checks"]):
+    if decision not in ("pass", "reject"):
+        raise WorkflowError("RAW_REVIEW_INVALID")
+    defects = _transition_defects(evidence["continuity"], report) if "continuity" in evidence else set()
+    checks = report.get("checks", {})
+    if not isinstance(checks, dict) or (not checks and not defects) or set(checks) - set(evidence["checks"]):
         raise WorkflowError("RAW_REVIEW_INVALID")
     count = evidence["frame_count"]
-    defects = []
     for name, observation in checks.items():
         if (not isinstance(observation, dict) or observation.get("status") not in {"pass", "fail"}
                 or not _note(observation.get("notes"))):
@@ -213,7 +282,7 @@ def validate(manifest, attempt, report):
         if not isinstance(indices, list) or not indices or not _indices_valid(indices, count, len(indices)):
             raise WorkflowError("RAW_REVIEW_INVALID")
         if observation["status"] == "fail":
-            defects.append("raw_motion:" + name)
+            defects.add("raw_motion:" + name)
     if decision == "reject" and defects:
         return sorted(defects)
     if decision != "pass" or defects or set(checks) != set(evidence["checks"]) or not evidence["frame_indices"]:
@@ -226,20 +295,24 @@ def validate(manifest, attempt, report):
     if not isinstance(phases, dict) or set(phases) != set(evidence["phases"]):
         raise WorkflowError("RAW_REVIEW_INVALID")
     order = [phases[name] for name in evidence["phases"]]
-    if not _indices_valid(order, count, len(order)):
+    if not order or not _indices_valid(order, count, len(order)):
         raise WorkflowError("RAW_REVIEW_INVALID")
     if "turn_views" in evidence:
         validate_turn_evidence(evidence["turn_views"], report, evidence["frame_indices"])
     contacts = evidence.get("stride_contacts")
-    if contacts and (order[0] != contacts[0] or order[2] != contacts[1] or order[-1] >= contacts[2]):
+    opposite = phases.get("contact_b", phases.get("support_b"))
+    if opposite is None and "continuity" not in evidence and len(order) > 2:
+        opposite = order[2]  # The historical contract used the third phase.
+    if contacts and (order[0] != contacts[0] or order[-1] >= contacts[2]
+                     or (opposite is not None and opposite != contacts[1])):
         raise WorkflowError("STRIDE_PHASE_MISMATCH")
     selected = set(evidence["frame_indices"])
     if len(selected) >= len(order):
         covered = selected.issuperset(order)
-    elif manifest["request"]["action"] == "attack":
+    elif manifest["request"]["action"] == "attack" and "impact" in phases:
         covered = phases["impact"] in selected and bool(selected.intersection([order[0], order[-1]]))
     else:
-        covered = selected.issuperset([order[0], order[2]])
+        covered = order[0] in selected and opposite in selected
     if not covered:
         raise WorkflowError("PHASE_NOT_SAMPLED")
     for name in ("identity_features", "surface_detail"):
@@ -248,7 +321,7 @@ def validate(manifest, attempt, report):
     if "visible_equipment_span" in checks and not selected.issubset(checks["visible_equipment_span"]["frames"]):
         raise WorkflowError("EQUIPMENT_FRAMES_UNREVIEWED")
     if "free_arm_swing" in checks:
-        supports_and_seam = {order[0], order[2], min(selected), max(selected)}
+        supports_and_seam = {order[0], opposite, min(selected), max(selected)}
         if contacts:
             supports_and_seam.add(contacts[2])
         if not supports_and_seam.issubset(checks["free_arm_swing"]["frames"]):

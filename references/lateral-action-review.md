@@ -17,7 +17,7 @@ Example agent input for `generate --subject-file <file>` on a sword attack
 }
 ```
 
-Use `quadruped` for a four-legged character. Omit `attack_method` during locomotion. For a genuinely different body plan, describe the observed anatomy with `{"anatomy":"other","description":"..."}` to use the existing generic route. Review the anatomy from each reference. Horizontal flipping can swap the weapon hand or conceal an asymmetry.
+Use `quadruped` for a four-legged character. Omit `attack_method` during locomotion. For another body plan, use `anatomy: "other"`, describe what moves and where it attaches, and identify two visible lengths in `scale_anchors`. The original drawing determines limb count and attachment ownership. Horizontal flipping can swap the weapon hand or conceal an asymmetry. [Example for a flying moth](generic-sprite-sheet-workflow.md#model-selection-for-new-motion)
 
 Before the first lateral video request, compare the facing of the supplied PNG with the requested direction. If they differ, look for a target-facing pose in the existing references or saved video. Check its anatomy, markings, equipment hand and two scale anchors against the supplied PNG at a common canvas size. When selecting the input for a new trial, prefer a verified target-facing pose and declare the same input for both arms before sealing. Keep the original PNG for final likeness and scale checks. For a target already bound to its source hash, preserve that input and use an alternative view only for purposes covered by its contract.
 
@@ -25,7 +25,7 @@ When preparing a new view of a character carrying a rigid tool or weapon at a fi
 
 If a hand rests on the belt in the guide and the action calls for a free swing, describe its release from that initial pose. Inspect the empty wrist and the opposite foot at both contacts and at the loop boundary. When only a rigid accessory fails in an otherwise usable walk, retain the sampled cycle for a [local equipment repair](local-rigid-equipment.md) if requested.
 
-Production `auto` retains its established routes. Supply source observations for these three actions on new automatic and explicit video requests. For the candidate arm of an authorized trial, select `--strategy video` for all three. The H3 video carries the motion. For an explicit sheet request the same observations can guide its poses. A resumed historical manifest uses its sealed contract.
+Omit the strategy on a new motion request to enable continuity, or select `--strategy continuity`. The model animates one clip from the reference. Supply the agent's source observations for walks, runs and attacks. For a comparison with the established H3 path, select `--strategy video` explicitly. Explicit `auto`, sheet requests and resumed historical manifests follow their existing contracts. [Model selection](generic-sprite-sheet-workflow.md#model-selection-for-new-motion)
 
 ## Select and review frames
 
@@ -49,9 +49,9 @@ For a final pass with either field, supply ordered `equipment_frames` in the art
 
 With `free_arm`, give wrist coordinates relative to the pelvis in delivery pixels (right and down positive), or `null` while hidden. Mark the original grip as `confirmed` where it is visible and `occluded` where continuity is inferred. An unintended hand switch or an item reversing on the shaft calls for rejection. Check the swing and grip visually at the two opposing supports and across the seam. The validator checks coverage and horizontal wrist travel. The reviewer judges the gait and ownership. For an attack that calls for a grip transfer, describe the intended hand at each phase under the attack's equipment check.
 
-### Checking equipped locomotion
+### Equipped locomotion reference
 
-On a walk or run, follow the gripping hand relative to its rigid item and the empty wrist relative to the pelvis. Compare both supports and the last-to-first step. Record visible material, the axis and measurement precision for that source and viewing angle. When the wrist passes behind the torso, identify when it reappears. In the [approved guardian walk](../examples/quarry-guardian/approved.gif) the copper-braced right hand keeps the hammer and the left hand swings back behind the body. The recorded native iron-head measurement is 159.5 px in each frame to the nearest tenth on the axis perpendicular to the handle. [Equipment measurement method](local-rigid-equipment.md) · [Public gallery](../examples/README.md)
+The right-facing guardian walk is a reviewed, locally corrected derivative. At 1254 × 1254 and eight frames of 100 ms, the iron hammer head measures 159.5 px in each decoded frame to the nearest tenth. Its source measured 159.46487 px. Both measurements use the visible iron at coverage ≥128/255 projected perpendicular to the wooden handle. The copper-braced right hand holds the handle throughout. The empty left hand passes behind the torso and reappears in frame 8. From frame 8 to frame 1 its wrist moves 31 px right and 20 px up relative to the buckle. Use the attachment and the wrist-to-pelvis check as examples. Establish stride, arm travel and equipment dimensions from the character and action under review. [Verified walk GIF](../examples/quarry-guardian/approved.gif) · [Equipment measurement method](local-rigid-equipment.md)
 
 ### Raw clip
 
@@ -79,7 +79,7 @@ If a frame selected after cleanup needs a local matte, compare its fine silhouet
 
 For a looping walk or run, `select-frames --run-manifest $manifest --stride-contacts 79 89 99` uses three observed contacts on the 24 fps preview. Supply the first loaded support, its opposite, and the next occurrence of the first. The example yields `79 81 84 86 89 91 94 96`. The closing contact belongs to the next cycle. The review is bound to all three contacts. Use the first two as the load phases in the review. With a declared free arm, inspect the wrist at the closing contact too. Play the seam at game cadence. Use explicit indices when a different sample is needed to retain a short action event or a visible equipment edge.
 
-Build the review from the current `raw_review` object. Copy its `target_sha256` to bind it to this clip and selection. For a pass, record all phase IDs in chronological order with their actual source indices, all check IDs with concrete observations and the named anchors. Each check takes `{"status":"pass","frames":[24,36],"notes":"specific observation from those source frames"}`. Use the anchor names as keys under `anchors`, each with its own observation. A pass record has `target_sha256`, `decision`, `phases`, `checks` and `anchors`.
+Build the review from the current `raw_review` object. Copy its `target_sha256` to bind it to this clip and selection. For a pass, record all phase IDs in chronological order with their actual source indices, all check IDs with concrete observations and the named anchors. Each check takes `{"status":"pass","frames":[24,36],"notes":"specific observation from those source frames"}`. Use the anchor names as keys under `anchors`, each with its own observation. The pass report includes `target_sha256`, `decision`, `phases`, `checks` and `anchors`. For a continuity clip it also includes `transitions`.
 
 With enough output frames, include each key phase in the selected grid. A two-frame walk or run must represent both loaded supports. A two-frame strike must include its impact and either preparation or recovery. Observe the complete action in the raw clip even when the requested export has few frames. The agent supplies the observations. The facade verifies their linkage, chronology and coverage. The final PNG sequence and GIF receive a separate visual review at game cadence.
 
@@ -91,8 +91,20 @@ New profiled videos using the source canvas seal `video_scale_policy=source_vide
 
 Repeating an identical video request returns its existing manifest. If the new limit differs from that run's sealed authorization, `EXISTING_RUN_AUTHORIZATION_MISMATCH` points to the existing work for offline inspection. Honor the newly stated limit when determining whether any paid continuation is eligible.
 
+### Reviewing adjacent frames
+
+For every new selection with `raw_review.continuity`, open the PNGs in `raw_review.selected_frame_paths` in the returned order and play the selected poses at delivery cadence. `raw_review.continuity.policy` identifies the review contract. `pairs` lists adjacent **source indices** from the 24 fps analysis timeline, and `aspects` describes the observations required for each pair. The final-to-first pair is present only for loops.
+
+In a pass report, `transitions` follows the exact order of `pairs`, one entry per pair. Describe a recognizable feature across both frames in `identity`, a contact, attachment or free path relative to a landmark in `support`, framing and scale in `camera`, and the observed movement or hold in `phase`. For example, an open selection of two moth poses at indices 24 and 30 could add the following field to the pass report.
+
+```json
+{"transitions":[{"frames":[24,30],"identity":"The pale eyespot stays on the outer near forewing.","support":"The forewing root stays on the same side of the thorax as its tip rises.","camera":"The head width and the space above both antennae stay steady.","phase":"The forewing lifts from level to its upper reversal."}]}
+```
+
+If a join breaks, save the clip and the affected indices. Try other frames from the existing video with `select-frames` before purchasing another generation. Inspect the new PNGs and use their new review digest. If the defect persists, a rejection can identify the affected aspect and exact pair. For example, `"transitions":[{"frames":[24,30],"failed":["support"],"support":"The near forewing detaches from the thorax and reappears above the head."}]` belongs in a report with the actual `target_sha256` and `"decision":"reject"`. Keep the rejection evidence with the run. Once a selection passes and is cleaned, replay its joins in the decoded delivery.
+
 ## Extending and qualifying an action
 
-Define ordered visible phases for each supported body plan, action-specific checks and loop or one-shot behavior. Exercise the same criteria in prompting, extraction and review. Existing idle, hit, death and fly inputs remain on their current routes.
+Define ordered visible phases for each supported body plan, action-specific checks and loop or one-shot behavior. Exercise the same criteria in prompting, extraction and review. New idle, hit, death and fly clips also support the continuity workflow. Historical manifests retain their recorded routes.
 
 Compare the previous automatic route and its candidate on matching new sources, both directions and both anatomies, with the same frame count, cadence and attempt limits. Blind the reviewer to the arm. Record first-attempt approvals, primary retries, conditional cleanups, local reselections, unresolved targets, conservative reservations and verified charges separately. Promote an action only after comparable or better fidelity in all four cells. A higher cost calls for an observable visual improvement within the authorized cap. Keep comparison outputs and the previous skill snapshot outside the installed skill.

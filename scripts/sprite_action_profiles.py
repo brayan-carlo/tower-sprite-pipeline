@@ -347,6 +347,53 @@ def build_profile(action, orientation, subject, *, start_orientation=None):
     return profile
 
 
+def continuous_profile(action, orientation, subject, frames, *, guided=False, start=None):
+    """Describe a continuous action from the supplied subject, including unfamiliar body plans."""
+    if not isinstance(subject, dict):
+        raise ValueError("source observations are required")
+    facts = {"anatomy": _source_text(subject.get("anatomy"), "body plan", 96)}
+    anchors = subject.get("scale_anchors")
+    if not isinstance(anchors, list) or not 2 <= len(anchors) <= 4:
+        raise ValueError("name two to four visible scale anchors")
+    facts["scale_anchors"] = [_source_text(anchor, "anchor", 96) for anchor in anchors]
+    if len({_fold(anchor) for anchor in facts["scale_anchors"]}) != len(anchors):
+        raise ValueError("scale anchors must be distinct")
+    for key in ("description", "equipment", "attack_method"):
+        if key in subject:
+            facts[key] = _source_text(subject[key], key, 500)
+    if not facts.get("description") and not facts.get("equipment"):
+        raise ValueError("describe the visible subject and its attachments")
+    if "appearance" in subject:
+        cues = subject["appearance"]
+        if not isinstance(cues, dict) or set(cues) != {"features", "surface"}:
+            raise ValueError("describe both features and surface")
+        facts["appearance"] = {key: _source_text(value, key, 320) for key, value in cues.items()}
+    if "free_arm" in subject or "equipment_span" in subject:
+        raise ValueError("measured equipment needs the matching action profile")
+    phases = [("start", "Establish the initial pose and reference landmarks."),
+              ("accent", "Show the defining change in the requested action."),
+              ("finish", "Carry the movement to its visible finish.")]
+    checks = [("identity_features", "Track the original silhouette, palette and the same visible markings."),
+              ("motion", "Show the action in order with stable attachments and camera.")]
+    if "appearance" in facts:
+        checks.append(("surface_detail", "Compare the original marks and material at game scale."))
+    profile = dict(schema="directional_action_v1" if guided else "continuous_motion_v1",
+                   action=action, orientation=orientation, subject=facts)
+    if start:
+        mid = validate_turn(start, orientation)
+        profile.update(start_orientation=start, intermediate_orientation=mid)
+        phases = [("turn_start", view_description(start)), ("turn_mid", view_description(mid)),
+                  ("turn_end", view_description(orientation))]
+        checks.extend([("turn_progression", "Track continuous rotation through all three views."),
+                       ("turn_support", "Track the visible support or body axis throughout the turn."),
+                       ("identity_equipment", "Follow the same markings and attachments through the turn.")])
+    elif frames == 2:
+        phases = [phases[0], phases[-1]]
+    profile["phases"] = [dict(id=key, description=detail) for key, detail in phases]
+    profile["checks"] = [dict(id=key, description=detail) for key, detail in checks]
+    return profile
+
+
 def profile_prompt(profile):
     """Use the same source facts and ordered motion criteria as the visual review."""
     phases = " ".join(phase["description"] for phase in profile["phases"])

@@ -41,17 +41,20 @@ def _motion(value):
 
 def _profile(request):
     action, orientation = request['action'], request['orientation']
+    loop = request['loop']
+    finish = dict(id='finish', description='Reach the requested final pose once, with natural follow-through.')
     if MOTION_FIELD in request:
         motion = _motion(request[MOTION_FIELD])
+        phase_ids = ('start', 'accent', 'recovery' if loop else 'finish')
         return dict(schema=REVIEW_POLICY, action=action, orientation=orientation,
                     subject=dict(scale_anchors=motion['anchors']),
                     phases=[dict(id=phase, description=detail)
-                            for phase, detail in zip(('start', 'accent', 'recovery'), motion['phases'])],
+                            for phase, detail in zip(phase_ids, motion['phases'])],
                     checks=[
                         dict(id='identity_features', description='Preserve the reference design, shapes, palette, and facing.'),
                         dict(id='framing', description='Keep the isolated subject and all moving parts inside the frame.'),
                         dict(id='motion', description='Show the requested progression, stable attachment points, and no camera movement.'),
-                        dict(id='loop', description='Return to the opening pose at consistent scale and orientation.'),
+                        dict(id='loop', description='Return to the opening pose at consistent scale and orientation.') if loop else finish,
                     ])
     if action != 'fly':
         raise WorkflowError('BACKGROUND_LAYER_MOTION_INVALID')
@@ -61,13 +64,14 @@ def _profile(request):
         phases=[
             dict(id='start', description='Open in the reference pose.'),
             dict(id='downstroke', description='Show the low point of one complete wing stroke.'),
-            dict(id='recovery', description='Lift the wings back into the opening pose.'),
+            (dict(id='recovery', description='Lift the wings back into the opening pose.') if loop else
+             dict(id='finish', description='Follow through from the downstroke into the final wing position.')),
         ],
         checks=[
             dict(id='identity_features', description='Preserve feather shapes, anatomy, palette, and facing.'),
             dict(id='framing', description='Keep safe margins around both wings and the tail throughout.'),
             dict(id='motion', description='One readable wingbeat with both wings attached and no body translation across the shot.'),
-            dict(id='loop', description='Close at the reference size, facing, and pose.'),
+            dict(id='loop', description='Close at the reference size, facing, and pose.') if loop else finish,
         ],
     )
 
@@ -95,7 +99,7 @@ def verify_scope(manifest):
     scope = request[SCOPE_FIELD]
     try:
         original = Path(scope['map_path'])
-        valid = (request['route'] == 'video' and request['loop'] is True
+        valid = (request['route'] == 'video' and type(request['loop']) is bool
                  and request['motion_profile'] == _profile(request)
                  and manifest['authorization']['max_generation_attempts'] == 1
                  and 'task_ref' in request and not request.get('view_guides'))
@@ -114,27 +118,31 @@ def prompt(request):
     if MOTION_FIELD in request:
         motion = request[MOTION_FIELD]
         phases = ' '.join(motion['phases'])
+        sequence = 'Show one complete cycle in this order:' if request['loop'] else 'Perform the action once in this order:'
+        ending = 'Return to the start pose.' if request['loop'] else 'Finish in the stated final pose.'
         return (
             f"Animate only this isolated {motion['subject']}. Keep the reference orientation ({request['orientation']}). "
             f"Requested action: {request['action']}. Source observations: {request['description']} "
-            f"Show one complete cycle in this order: {phases} Maintain the original form and fixed scale "
+            f"{sequence} {phases} Maintain the original form and fixed scale "
             f"at the reference landmarks ({', '.join(motion['anchors'])}). Keep the original drawing, palette, "
             "edge treatment, and texture. Use flat neutral gray behind the subject and safe margins in every pose. "
-            "Return to the start pose. Keep the camera stationary and omit the scene, added subjects, and effects."
+            f"{ending} Keep the camera stationary and omit the scene, added subjects, and effects."
         )
+    wingbeat = ("Perform one full wingbeat across the clip: start with the reference wings, lower both, "
+                "then recover to the opening pose." if request['loop'] else
+                "Perform one wingbeat from the opening pose through the downstroke to its natural final wing position.")
     return (
         f"Animate only the isolated bird facing screen {request['orientation']}. "
         f"Source and wingbeat observations: {request['description']} "
         "Keep its head, beak, torso and tail at the reference proportions and stay in place. "
-        "Perform one full wingbeat across the clip: start with the reference wings, lower both, "
-        "then recover to the opening pose. Animate the far and near wing at their original shoulder joints, "
+        f"{wingbeat} Animate the far and near wing at their original shoulder joints, "
         "including natural feather overlap. Keep every wingtip in the frame. Use the original painterly "
         "texture, feather contours, local contrast, and palette, against a perfectly flat neutral gray. "
         "Lock the camera. No landscape, additional birds, tracking shot, parallax, lighting effects, or cuts."
     )
 
 
-def prepare(options):
+def prepare(options, *, transport=None):
     """Bind an isolated layer and its map to a pre-authorized target in the shared ledger."""
     try:
         scope = layer_scope(options['map_path'], options['layer_id'])
@@ -145,10 +153,14 @@ def prepare(options):
         task = ledger.inspect_task(task_path)
         if not {'provider_animation', 'alpha_edge_cleanup'}.issubset(task['authorization']['allowed_operations']):
             raise WorkflowError('OPERATION_NOT_AUTHORIZED')
-        fields = ('source', 'orientation', 'workspace_root', 'frames', 'frame_ms', 'ffmpeg_exe', 'pixel_art')
+        strategy = options.get('strategy') or ('video' if options.get('video_model') else 'continuity')
+        if strategy not in ('video', 'continuity'):
+            raise WorkflowError('VIDEO_MODEL_REQUIRES_VIDEO')
+        fields = ('source', 'orientation', 'workspace_root', 'frames', 'frame_ms', 'ffmpeg_exe', 'pixel_art', 'video_model')
         prepared, missing = workflow._options({
             **{key: options[key] for key in fields if key in options},
-            'action': options.get('action', 'fly'), 'strategy': 'video', 'loop': True, 'description': description.strip(),
+            'action': options.get('action', 'fly'), 'strategy': strategy, 'loop': workflow._bool(options.get('loop'), True),
+            'description': description.strip(),
             'max_generation_attempts': 1, 'max_cost_usd': float(Decimal(task['cap_usd'])),
         }, background_layer=True)
         if missing:
@@ -170,7 +182,7 @@ def prepare(options):
         request['task_ref'] = dict(schema='sprite_task_ref_v1', task_id=task['task_id'],
                                    task_manifest=task_path, authorization_sha256=task['authorization_sha256'],
                                    target_id=target['target_id'])
-        ledger.check_history_context(task_path, target['target_id'], workflow._generation_descriptor(request, source_sha))
+        ledger.check_history_context(task_path, target['target_id'])
         # Separate from the ledger's own lock, shared before any run exists.
         lock_dir = Path(task_path).parent / 'background-provider-prepare'
         lock_dir.mkdir(exist_ok=True)
@@ -185,10 +197,21 @@ def prepare(options):
                 existing, manifest = workflow._load(run['manifest_path'])
                 if manifest.get('derivation'):
                     continue
-                if manifest['request'] != request:
+                comparable = dict(request)
+                stored = manifest['request']
+                if 'video_model' not in comparable and 'video_model' in stored:
+                    comparable['video_model'] = stored['video_model']
+                if not options.get('strategy') and not options.get('video_model') and 'continuity_policy' not in stored:
+                    comparable.pop('continuity_policy', None)
+                    comparable['strategy'] = stored['strategy']
+                if stored != comparable:
                     raise WorkflowError('BACKGROUND_LAYER_SCOPE_MISMATCH')
                 new_or_identical(existing.parent / MAP_SNAPSHOT, map_bytes)
                 return workflow.inspect(existing)
+            unavailable = workflow._select_video(prepared, task, transport)
+            if unavailable:
+                return unavailable
+            ledger.check_history_context(task_path, target['target_id'], workflow._generation_descriptor(request, source_sha))
             prepared['background_map_snapshot'] = map_bytes
             return workflow._create_run(prepared, 0, None, defer_start=True)
     except (OSError, ValueError, TypeError, KeyError) as error:
@@ -208,9 +231,23 @@ def quote(run_manifest, *, transport=None):
     try:
         path, manifest = _load(run_manifest)
         transport = transport or workflow._transport
+        model = workflow.video_models.video_model(manifest['request'])
+        if model in workflow.video_models.KLING_MODELS:
+            response = transport('video-rates', None)
+            if response['state'] != 'PRICED':
+                return workflow._result(response['state'], path, manifest, response.get('block_reason'),
+                                        response.get('retry_safe', False))
+            rates = response.get('rates') or {}
+            if model not in rates or workflow.CLEANUP not in rates:
+                raise WorkflowError('PRICE_NOT_VERIFIABLE')
+            video_cost = Decimal(ledger._money(rates[model], True)) * 6
+            cleanup = Decimal(ledger._money(rates[workflow.CLEANUP], True))
+            return workflow._result('PRICED', path, manifest, estimated_video_usd=format(video_cost, 'f'),
+                                    estimated_cleanup_usd=format(cleanup, 'f'),
+                                    estimated_total_usd=format(video_cost + cleanup, 'f'))
         attempt = {'attempt_id': manifest['run_id'] + ':attempt-01'}
         model_input = workflow._video_input(manifest['request'], prompt(manifest['request']))
-        config = dict(schema_version=3, model=workflow.H3,
+        config = dict(schema_version=3, model=model,
                       source={key: manifest['source'][key] for key in ('path', 'sha256')},
                       input=model_input, max_cost_usd=0,
                       authorization=dict(request_authorized=True, scope_sha256=manifest['authorization_scope_sha256'],

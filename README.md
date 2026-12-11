@@ -1,6 +1,6 @@
 # Tower Sprite Pipeline
 
-Turn a character PNG into a timed sprite sheet, or a still game map into a looping GIF with editable layers. The map workflow lets you direct wind and water and place actors behind foreground scenery. Character clips have a shared FAL budget and frame-by-frame review. You can rebuild the examples locally.
+Turn a character PNG into a timed sprite sheet, a game map into a looping GIF with editable layers, or a turret into an animated Unity prefab. Direct wind and water, aim in eight directions, and keep moving parts behind the right foreground layers. Character clips have a shared FAL budget and frame-by-frame review. You can rebuild the examples locally.
 
 [Español](README.es.md) · [Copyable prompts](#prompts-to-try-in-codex) · [Installation](docs/INSTALL.md) · [Examples](examples/README.md) · [Coverage](docs/STATUS.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md)
 
@@ -96,6 +96,22 @@ Animate sprites, make games or write Python? Play one clip and tell us which fra
 
 To contribute code or try an installation, pick an open task you can reproduce without FAL. [Open tasks](https://github.com/brayan-carlo/tower-sprite-pipeline/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22help%20wanted%22) · [How to submit a change](CONTRIBUTING.md)
 
+## Animate a turret and export it to Unity
+
+Attach a turret image and try this request:
+
+```text
+Use $tower-sprite-pipeline to bring this turret to life.
+Animate its flame, banner and liquid. Make both fabrics respond to the same breeze.
+Have the mechanism track an enemy in eight directions, fire and reload.
+Deliver editable PNG layers, idle and combat GIFs, and a Unity package with a prefab
+and a scene where the enemy circles it at the map's scale.
+```
+
+The workflow separates fixed supports, articulated parts, foreground occluders and ammunition. Each mechanism gets its own action. Ambient motion keeps its scene clock through turns and reloads; a tassel attached to the head can have a separate track per direction. Hidden faces require artistic reconstruction when the source shows only one angle.
+
+The Unity exporter creates native prefabs, sprite definitions, a separate projectile and a playable map scene. Archive checks and C# tests are distinct from observing the scene in Editor Play; that final engine check remains pending for the current development pilot. [Prepare and review the art](references/animated-turrets.md) · [Import and test in Unity](references/unity-turrets.md)
+
 ## Animate a game map
 
 Start with a flat PNG or JPEG, or describe a new map in Codex. Mark the route of a river, choose the wind direction and decide where a character passes behind scenery. Wildlife encounters can play on their own clock. The export contains a looping GIF, transparent layers and a scene manifest with positions, timing and depth.
@@ -155,3 +171,5 @@ In the CLI, pass both numeric options when overriding count and cadence. In Code
 3. Play the export at game size. Check the last-to-first contact for a loop, or preparation, a single impact and recovery for an attack. An appearance repair preserves the approved movement outside the edited area.
 
 Generating new motion through FAL requires current pricing and an authorized budget. Local planning, assembly and review can be run separately. [Setup and credentials](docs/INSTALL.md) · [Review workflow](references/lateral-action-review.md) · [Offline validation](docs/VALIDATION.md)
+
+New managed tasks default to a shared US$2 cap. Automatic motion selects a five-second source-conditioned video using the configured model preference and current account pricing. Review every adjacent selected pair before cleanup, and include the last-to-first pair for loops. Existing runs retain their recorded contract. [Model selection and continuity review](references/generic-sprite-sheet-workflow.md#model-selection-for-new-motion)

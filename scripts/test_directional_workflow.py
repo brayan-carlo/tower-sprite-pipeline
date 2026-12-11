@@ -47,7 +47,7 @@ class DirectionalWorkflowTests(unittest.TestCase):
         target = dict(target_id="character", source_sha256=sha_file(self.original), action=action,
                       orientation=orientation, requirements=requirements)
         task = managed.ledger.create_task(self.root / ("task-" + action), original["authorization"], [target])
-        return dict(source=str(self.original), task_manifest=task["task_manifest"], target_id="character",
+        return dict(source=str(self.original), task_manifest=task["task_manifest"], target_id="character", strategy="auto",
                     workspace_root=str(self.root / "runs"), max_generation_attempts=1, max_cost_usd=1,
                     poll_seconds=0, ffmpeg_exe=str(video.FFMPEG), guide_library=str(self.library))
 
@@ -281,6 +281,26 @@ class DirectionalWorkflowTests(unittest.TestCase):
         self.assertEqual(ready["state"], "GUIDE_IMAGE_READY", ready)
         self.assertEqual(workflow.generate(opts,transport=self.host.transport)["run_manifest"],ready["run_manifest"])
         self.assertEqual(len(self.host.posts()),1)
+
+    def test_new_continuous_turn_pins_both_reviewed_guides_to_the_selected_video_model(self):
+        opts = self.target("walk_turn", "front", {"start_orientation":"left", "frames":8})
+        opts.pop("strategy")
+        opts.update(request_text="gira caminando de izquierda a frente", subject=SUBJECT)
+        self.register(self.original, "left")
+        self.register(self.front, "front")
+        self.host.scene.update(pending=True, kling_rates={
+            workflow.video_models.KLING_4:"0.157", workflow.video_models.KLING_3:"0.14",
+            workflow.video_models.KLING_26:"0.07", workflow.CLEANUP:"0.01"})
+        result = workflow.generate(opts, transport=self.host.transport)
+        self.assertEqual(result["state"], "PENDING", result)
+        run = self.host.read(result)
+        config = read_json(Path(run["attempts"][0]["jobs"]["primary"]["path"]) / "config.json")
+        self.assertEqual(config["model"], workflow.video_models.KLING_4)
+        self.assertEqual(run["request"]["continuity_policy"], "adjacent_selected_v1")
+        self.assertNotEqual(config["source"]["sha256"], config["end_source"]["sha256"])
+        self.assertFalse(config["input"]["end_image_same_as_start"])
+        self.assertEqual(workflow.generate(opts, transport=self.host.transport)["run_manifest"], result["run_manifest"])
+        self.assertEqual(len(self.host.posts()), 1)
 
     def test_managed_turn_uses_two_snapshots_and_resumes_raw_review_without_another_post(self):
         opts = self.target("walk_turn","front",{"start_orientation":"left","frames":8})

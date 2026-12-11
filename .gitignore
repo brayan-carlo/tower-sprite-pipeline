@@ -32,3 +32,6 @@ assets/qa/
 *.webm
 # Local publication tooling is never part of the skill
 _publication/
+**/docs/superpowers/
+**/runs/
+**/outputs/

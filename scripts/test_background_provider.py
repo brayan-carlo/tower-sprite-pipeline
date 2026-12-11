@@ -4,6 +4,7 @@ from pathlib import Path
 import unittest
 
 import background_provider as provider
+from sheet_workflow_state import scope_sha
 import test_sheet_task_workflow as managed
 import test_sheet_video as video
 
@@ -22,7 +23,7 @@ class BackgroundProviderTests(unittest.TestCase):
                   action='fly', orientation='right',
                   requirements=dict(background_layer_scope=layer, frames=8, loop=True))],
         )
-        self.options = dict(source=str(self.host.source), map_path=str(self.map), layer_id='crow',
+        self.options = dict(source=str(self.host.source), map_path=str(self.map), layer_id='crow', strategy='video',
                             orientation='right', description='Dark painted wings, short pointed beak.',
                             task_manifest=self.task['task_manifest'], target_id='crow',
                             workspace_root=self.host.root / 'background-runs', ffmpeg_exe=str(video.FFMPEG))
@@ -44,6 +45,43 @@ class BackgroundProviderTests(unittest.TestCase):
         self.assertEqual(result['estimated_total_usd'], '0.62')
         self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.host.posts(), [])
+
+    def test_one_shot_layer_keeps_its_final_pose_and_reopens_a_historical_loop(self):
+        previous = self.prepare()
+        old = provider._load(previous)[1]['request']
+        self.assertEqual(provider.prepare(self.options | dict(loop=True))['run_manifest'], previous)
+        self.assertEqual(scope_sha([old['motion_profile'], provider.prompt(old)]),
+                         'a75905d512653e70595914e83cde0b58072d8517311d0b422e872712fd261278')
+        scope = provider.layer_scope(self.map, 'arm')
+        target = dict(target_id='arm', source_sha256=managed.sha_file(self.host.source),
+                      action='hit', orientation='left', requirements=dict(background_layer_scope=scope))
+        task = managed.ledger.create_task(self.host.root / 'arm-task', self.host.state()['authorization'], [target])
+        motion = dict(subject='an arm mounted to a fixed pin', anchors=['pin width', 'arm length'],
+                      phases=['Hold the arm at rest.', 'Advance to one impact.', 'Settle in the lowered pose.'])
+        options = self.options | dict(task_manifest=task['task_manifest'], target_id='arm', layer_id='arm',
+                                      action='hit', orientation='left', loop=False, strategy='continuity',
+                                      description='The fixed pin holds the arm through its strike.', motion=motion)
+        result = provider.prepare(options, transport=self.host.transport)
+        self.assertEqual(result['state'], 'INITIALIZED', result)
+        path = result['run_manifest']
+        request = provider._load(path)[1]['request']
+        self.assertIs(request['loop'], False)
+        profile = request['motion_profile']
+        self.assertEqual([(p['id'], p['description']) for p in profile['phases']],
+                         list(zip(('start', 'accent', 'finish'), motion['phases'])))
+        self.assertIn('finish', {check['id'] for check in profile['checks']})
+        self.assertNotIn('loop', {check['id'] for check in profile['checks']})
+        self.host.scene['pending'] = True
+        self.assertEqual(provider.start(path, transport=self.host.transport, poll_seconds=0)['state'], 'PENDING')
+        submitted = json.loads((Path(path).parent / 'attempt-01/primary/config.json').read_text())['input']
+        self.assertIs(submitted['end_image_same_as_start'], False)
+        self.assertIn(motion['phases'][-1], submitted['prompt'])
+        self.assertNotIn('Return to the start pose', submitted['prompt'])
+        self.assertEqual(provider.prepare(options, transport=self.host.transport)['run_manifest'], path)
+        self.assertEqual(len(self.host.posts()), 1)
+        bird = old | dict(loop=False)
+        self.assertEqual(provider._profile(bird)['phases'][-1]['id'], 'finish')
+        self.assertIn('final wing position', provider.prompt(bird))
 
     def test_changed_map_blocks_run_before_provider_traffic(self):
         run = self.prepare()
@@ -155,7 +193,10 @@ class BackgroundProviderTests(unittest.TestCase):
         started = provider.start(prepared['run_manifest'], transport=self.host.video_transport, poll_seconds=0)
         self.assertEqual(started['state'], 'PENDING', started)
         run_path = Path(prepared['run_manifest'])
-        self.assertEqual(json.loads(run_path.read_text())['request']['action'], 'sway')
+        request = json.loads(run_path.read_text())['request']
+        self.assertEqual(request['action'], 'sway')
+        self.assertEqual(scope_sha([request['motion_profile'], provider.prompt(request)]),
+                         '007ff36547ad15bbeaf0353ffe5da229efa97bffa7da0c1b0b3b8ca64a1648d3')
         submitted = json.loads((run_path.parent / 'attempt-01/primary/config.json').read_text())
         self.assertIn('pennant tied to a fixed pole', submitted['input']['prompt'])
         self.assertIn('Let fabric bow right in the gust.', submitted['input']['prompt'])

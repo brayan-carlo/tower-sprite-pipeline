@@ -26,10 +26,11 @@ import opaque_sheet_review as sheet_review
 import sprite_action_profiles as action_profiles
 import sprite_views as views
 import sprite_view_guides as guides
+import sprite_video_models as video_models
 
 NANO='fal-ai/nano-banana-2/edit'
-H3='minimax/h3-max/image-to-video'
-CLEANUP='fal-ai/ideogram/remove-background'
+H3=video_models.H3
+CLEANUP=video_models.CLEANUP
 SKILL_ROOT=Path(__file__).resolve().parent.parent
 READY='READY_FOR_VISUAL_REVIEW'
 DELIVERABLE='READY_FOR_DELIVERY'
@@ -192,7 +193,13 @@ def _options(options, *, background_layer=False):
     start_orientation = options.get('start_orientation')
     turn = not background_layer and (action == 'walk_turn' or requested_action == 'walk_turn')
     guide_generation = not background_layer and requested_action == 'view_guide'
-    strategy = options.get('strategy', 'auto')
+    strategy = options.get('strategy') or 'auto'
+    selected_model = options.get('video_model')
+    if selected_model is not None:
+        selected_model = video_models.model_id(selected_model)
+        if guide_generation or strategy == 'sheet':
+            raise WorkflowError('VIDEO_MODEL_REQUIRES_VIDEO')
+    continuous = strategy == 'continuity' or selected_model is not None
     if turn:
         action = 'walk_turn'
         try:
@@ -225,7 +232,8 @@ def _options(options, *, background_layer=False):
     frames=(1 if guide_generation else 8) if frames is None else frames
     ms=options.get('frame_ms')
     ms=(150 if depth_action and action=='attack' else 100) if ms is None else ms
-    attempts=options.get('max_generation_attempts',2);cap=options.get('max_cost_usd',.50)
+    attempts=options.get('max_generation_attempts',2);cap=options.get('max_cost_usd')
+    if cap is None:cap=float(task_ledger.DEFAULT_TASK_CAP_USD)
     if any(not isinstance(v,int) or isinstance(v,bool) for v in (frames,ms,attempts)) or not (frames==1 if guide_generation else (3 if turn else 2)<=frames<=16) or not 20<=ms<=1000 or ms%10 or not 1<=attempts<=3:raise WorkflowError('INPUT_INVALID')
     if not isinstance(cap,(int,float)) or isinstance(cap,bool) or not math.isfinite(cap) or cap<0:raise WorkflowError('INPUT_INVALID')
     canvas=options.get('canvas','source')
@@ -234,13 +242,12 @@ def _options(options, *, background_layer=False):
     else:raise WorkflowError('INPUT_INVALID')
     if any(not 16<=v<=4096 for v in canvas) or canvas[0]*canvas[1]*frames>64_000_000:raise WorkflowError('INPUT_INVALID')
     loop=_bool(options.get('loop'),action in {'walk','run','idle','fly'});pixel_art=_bool(options.get('pixel_art'),True)
-    strategy=options.get('strategy','auto')
-    if strategy not in {'auto','sheet','video'}:raise WorkflowError('INPUT_INVALID')
-    if guide_generation and (orientation not in guides.VIEWS or strategy=='video' or loop or frames!=1):
+    if strategy not in {'auto','sheet','video','continuity'}:raise WorkflowError('INPUT_INVALID')
+    if guide_generation and (orientation not in guides.VIEWS or strategy in {'video','continuity'} or loop or frames!=1):
         raise WorkflowError('VIEW_GUIDE_SCOPE_MISMATCH')
     if turn and loop:
         raise WorkflowError('TURN_CANNOT_LOOP')
-    route='video' if guided or strategy=='video' or strategy=='auto' and action=='walk' and orientation in {'left','right'} else 'sheet'
+    route='video' if guided or continuous or selected_model or strategy=='video' or strategy=='auto' and action=='walk' and orientation in {'left','right'} else 'sheet'
     start=options.get('cycle_start_seconds');duration=options.get('cycle_duration_seconds')
     if (start is None)!=(duration is None):raise WorkflowError('CYCLE_OPTIONS_INVALID')
     if start is not None and (route!='video' or any(not isinstance(v,(int,float)) or isinstance(v,bool) or not math.isfinite(v) for v in (start,duration)) or start<0 or duration<=0 or start+duration>30 or round(duration*24)<frames):raise WorkflowError('CYCLE_OPTIONS_INVALID')
@@ -253,6 +260,10 @@ def _options(options, *, background_layer=False):
     # All new routes preserve source-cell Y; body X is reviewed in a local derivation.
     grounded=False
     request={'action':action,'orientation':orientation,'frames':frames,'frame_ms':ms,'canvas':canvas,'loop':loop,'pixel_art':pixel_art,'grounded':grounded,'alignment_policy':'body_x_preserve_y_v1','columns':min(4,frames),'rows':math.ceil(frames/min(4,frames)),'strategy':strategy,'route':route,'description':description,'cycle_start_seconds':start,'cycle_duration_seconds':duration,'ffmpeg_exe':ffmpeg}
+    if continuous:
+        request['continuity_policy'] = video_models.CONTINUITY
+    if selected_model and (selected_model != H3 or continuous):
+        request['video_model'] = selected_model
     if turn:
         request['start_orientation'] = start_orientation
     if guided or depth_action:
@@ -268,7 +279,18 @@ def _options(options, *, background_layer=False):
         if subject is not None:
             raise WorkflowError('SOURCE_OBSERVATIONS_INVALID')
         subject = read_json(Path(options['subject_file']))
-    if isinstance(subject, dict) and subject.get('anatomy') == 'other':
+    generic_motion = (continuous and subject is not None and
+                      (not action_profiles.supports_profile(action, orientation) or
+                       isinstance(subject, dict) and subject.get('anatomy') not in ('biped','quadruped')))
+    if generic_motion:
+        try:
+            request['motion_profile'] = action_profiles.continuous_profile(
+                action, orientation, subject, frames, guided=guided, start=start_orientation)
+        except ValueError as error:
+            raise WorkflowError('SOURCE_OBSERVATIONS_INVALID') from error
+        if tuple(canvas) == size:
+            request['video_scale_policy'] = VIDEO_SCALE_POLICY
+    elif isinstance(subject, dict) and subject.get('anatomy') == 'other':
         if guided or 'equipment_span' in subject or 'free_arm' in subject:
             raise WorkflowError('ACTION_PROFILE_UNSUPPORTED')
         observation = subject.get('description')
@@ -307,7 +329,7 @@ def _options(options, *, background_layer=False):
                     raise WorkflowError('VIEW_GUIDE_ANCHORS_MISMATCH')
                 if start_review['equipment'] and re.search(
                     r'\b(?:no (?:held )?(?:equipment|items|weapons)|unarmed|sin (?:armas|equipo))\b',
-                    facts['equipment'], flags=re.I):
+                    facts.get('equipment', ''), flags=re.I):
                     raise WorkflowError('VIEW_GUIDE_EQUIPMENT_MISMATCH')
     return {**extra,'source':source,'payload':payload,'request':request,'workspace':workspace,'authorization':{'source':'session_request','request_authorized':True,'max_cost_usd':float(cap),'max_generation_attempts':attempts}},None
 
@@ -325,7 +347,10 @@ def _transport(command, job_dir):
         except OSError:key=None
     if not isinstance(key,str) or not key.strip():return {'state':'KEY_SETUP_REQUIRED','block_reason':'FAL_KEY_MISSING','retry_safe':True}
     env=transport_environment();env['FAL_KEY']=key
-    try:r=subprocess.run([_node_exe(),str(SKILL_ROOT/'scripts/fal_sheet_transport.mjs'),command,'--job-dir',str(job_dir)],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,timeout=110,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+    args = [_node_exe(), str(SKILL_ROOT/'scripts/fal_sheet_transport.mjs'), command]
+    if command != 'video-rates':
+        args.extend(['--job-dir', str(job_dir)])
+    try:r=subprocess.run(args,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,timeout=110,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     except subprocess.TimeoutExpired:raise WorkflowError('TRANSPORT_INTERRUPTED') from None
     if len(r.stdout)>65536 or len(r.stderr)>65536:raise WorkflowError('TRANSPORT_RESPONSE_INVALID')
     try:value=json.loads(r.stdout)
@@ -531,6 +556,13 @@ def _load(path,*,recover_bind=False,allow_reservation_lag=False):
         verify_scope(m)
     if m.get('derivation') and m['request'].get('derivation_sha256')!=scope_sha(m['derivation']):raise WorkflowError('SCOPE_TAMPERED')
     if 'alignment_policy' in m['request'] and m['request']['alignment_policy']!='body_x_preserve_y_v1':raise WorkflowError('ALIGNMENT_POLICY_UNSUPPORTED')
+    request = m['request']
+    if 'video_model' in request or 'continuity_policy' in request:
+        model = video_models.video_model(request)
+        if (request['route'] != 'video' or
+                request.get('continuity_policy') not in (None, video_models.CONTINUITY) or
+                model in video_models.KLING_MODELS and request.get('continuity_policy') != video_models.CONTINUITY):
+            raise WorkflowError('VIDEO_MODEL_REQUIRES_VIDEO')
     if 'sheet_review_policy' in m['request'] and (m['request']['route'] != 'sheet' or m['request']['sheet_review_policy'] != sheet_review.POLICY):
         raise WorkflowError('RAW_REVIEW_POLICY_REQUIRED')
     if (root/'regional-plan.json').exists() and not m.get('derivation') and m['request'].get('route')!='regional_video_inpaint_v1':
@@ -874,6 +906,30 @@ def _prompt(q,feedback):
     if 'background_layer_scope' in q:
         from background_provider import prompt
         return prompt(q)
+    if q.get('continuity_policy') and q.get('motion_profile'):
+        profile = q['motion_profile']
+        view = views.view_description(q['orientation']) if q['orientation'] in guides.VIEWS else q['orientation']
+        if q.get('start_orientation'):
+            view = views.view_description(q['start_orientation']) + ' to ' + view
+        observations = json.dumps(profile['subject'], ensure_ascii=False)
+        sequence = [p['description'] for p in profile['phases']]
+        ending = 'Close one complete cycle through its first pose.' if q['loop'] else 'Perform the action once and finish in its natural final pose.'
+        instruction = (f"Animate {q.get('requested_action', q['action'])}, {view}. {q.get('description') or ''} "
+                       f"One continuous fixed-camera shot, flat neutral gray background, full silhouette in frame. "
+                       f"Match the original drawing, colors and scale. Track the same landmarks, contacts and attachments "
+                       f"through successive poses and occlusions. {ending} Source observations {observations}.")
+        if q.get('view_guides'):
+            guide = q['view_guides']['start']
+            attachments = {item['item']:item['guide_limb'] for item in guide['review']['equipment']}
+            instruction += f" Retain guide attachments {json.dumps(attachments, ensure_ascii=False)}."
+            if q['action'] == 'walk_turn':
+                instruction += f" Enter and exit on support {guide['support']}."
+        if feedback:
+            instruction += f" Correction requested {feedback}."
+        prompt = instruction + ' Ordered phases. ' + ' '.join(sequence)
+        if q.get('video_model') in (video_models.KLING_3, video_models.KLING_26) and len(prompt) > 2500:
+            prompt = instruction + ' Ordered phases. ' + ', '.join(p['id'] for p in profile['phases'])
+        return prompt
     details=json.dumps({'action':q['action'],'orientation':q['orientation'],'description':q['description'],'correction':feedback},ensure_ascii=False)
     if q.get('requested_action'):
         details += ' Original action wording: ' + json.dumps(q['requested_action'],ensure_ascii=False)
@@ -1083,8 +1139,9 @@ def _quote(directory,response,*,plan=None):
         config=read_json(directory/'config.json');model=config['model']
         if (receipt['schema_version']!=3 or receipt['config_sha256']!=quote['config_sha256'] or not re.fullmatch('[0-9a-f]{64}',str(quote['config_sha256']))
                 or quote['config_file_sha256']!=sha_file(directory/'config.json') or amount(receipt['estimated_cost_usd_decimal'])!=estimate):raise WorkflowError('PRICE_RECEIPT_INVALID')
-    units=6 if model==H3 else 1;basis='configured_duration+1_reserved_output_second' if model==H3 else 'configured_output_count'
-    if (receipt['model']!=model or receipt['currency']!='USD' or receipt['api_unit'] not in ({'seconds'} if model==H3 else {'image','images'})
+    video = model == H3 or model in video_models.KLING_MODELS
+    units=6 if video else 1;basis='configured_duration+1_reserved_output_second' if video else 'configured_output_count'
+    if (receipt['model']!=model or receipt['currency']!='USD' or receipt['api_unit'] not in ({'seconds'} if video else {'image','images'})
             or type(receipt['reserved_units']) is not int or receipt['reserved_units']!=units or receipt['planning_basis']!=basis
             or amount(receipt['estimated_cost_usd'])!=estimate):raise WorkflowError('PRICE_RECEIPT_INVALID')
     retrieved=datetime.fromisoformat(receipt['retrieved_at'].replace('Z','+00:00'));expires=datetime.fromisoformat(receipt['expires_at'].replace('Z','+00:00'))
@@ -1110,6 +1167,8 @@ def _quote(directory,response,*,plan=None):
             selected=source['selected']
             if len(matches)!=1 or set(selected)!={'endpoint_id','currency','unit','unit_price_usd'}:raise WorkflowError('PRICE_RECEIPT_INVALID')
             api=matches[0];base=amount(api.get('unit_price'))
+            if model in video_models.KLING_MODELS:
+                _verify_markdown_account_price(body, model)
             if (api.get('currency')!='USD' or api.get('unit')!=receipt['api_unit'] or selected['endpoint_id']!=model or selected['currency']!='USD'
                     or selected['unit']!=receipt['api_unit'] or amount(selected['unit_price_usd'])!=base):raise WorkflowError('PRICE_RECEIPT_INVALID')
             multipliers=api.get('resolution_multipliers',{})
@@ -1143,15 +1202,16 @@ def _quote(directory,response,*,plan=None):
             if amount(receipt['base_unit_price_usd'])!=base or estimate!=effective*units:raise WorkflowError('PRICE_RECEIPT_INVALID')
             if model==NANO and (effective!=base*Decimal('1.5') or receipt['resolution_multiplier']!=Decimal('1.5')):raise WorkflowError('PRICE_RECEIPT_INVALID')
             if model==CLEANUP and effective!=base:raise WorkflowError('PRICE_RECEIPT_INVALID')
+            if model in video_models.KLING_MODELS and (effective!=base or receipt['resolution_multiplier'] is not None):raise WorkflowError('PRICE_RECEIPT_INVALID')
             if model==H3 and (receipt['resolution_multiplier'] is not None or effective!=amount(sources[1]['selected']['effective_unit_price_usd'])):raise WorkflowError('PRICE_RECEIPT_INVALID')
-            if receipt['input_duration_seconds']!=(5 if model==H3 else None) or receipt['driving_video_sha256'] is not None:raise WorkflowError('PRICE_RECEIPT_INVALID')
+            if receipt['input_duration_seconds']!=(5 if video else None) or receipt['driving_video_sha256'] is not None:raise WorkflowError('PRICE_RECEIPT_INVALID')
     return quote
 
 
 def _generation_descriptor(request,source_sha256):
     if request.get('view_guides'):
         return task_ledger.view_generation_descriptor(request, source_sha256)
-    return dict(route=request['route'],model=H3 if request['route']=='video' else NANO,
+    return dict(route=request['route'],model=video_models.video_model(request) if request['route']=='video' else NANO,
         conditioning='single_source',inputs=[dict(role='source',sha256=source_sha256)])
 
 
@@ -1159,7 +1219,8 @@ def _new_attempt(path,m,feedback,correction=None):
     index=len(m['attempts'])+1
     if index>m['authorization']['max_generation_attempts']:raise WorkflowError('ATTEMPT_LIMIT_REACHED')
     prompt = _prompt(m['request'],feedback)
-    if len(prompt.encode('utf-16-le')) // 2 > 10000:
+    if (len(prompt.encode('utf-16-le')) // 2 > 10000 or
+            m['request'].get('video_model') in (video_models.KLING_3, video_models.KLING_26) and len(prompt) > 2500):
         raise WorkflowError('PROMPT_TOO_LONG')
     identity={}
     if _managed(m):
@@ -1177,6 +1238,10 @@ def _new_attempt(path,m,feedback,correction=None):
     a={'index':index,'feedback':feedback,'prompt':prompt,'jobs':{},'diagnoses':[],**identity};m['attempts'].append(a);_save(path,m,'GENERATING');return a
 
 def _video_input(request, prompt):
+    model = video_models.video_model(request)
+    if model in video_models.KLING_MODELS:
+        settings = {'resolution':'720p', 'hdr':False} if model == video_models.KLING_4 else {'generate_audio':False}
+        return dict(prompt=prompt, duration=5, end_image_same_as_start=request['loop'], **settings)
     return {'prompt':prompt,'duration':5,'resolution':'768P','prompt_expansion_mode':'balanced',
             'enable_safety_checker':True,'sync_mode':False,'end_image_same_as_start':request['loop']}
 
@@ -1184,9 +1249,9 @@ def _video_input(request, prompt):
 def _job(path,m,a,role,source):
     q=m['request'];directory=path.parent/f'attempt-{a["index"]:02d}'/role
     if role in a['jobs']:return a['jobs'][role]
-    model=CLEANUP if role=='cleanup' else H3 if q['route']=='video' else NANO
+    model=CLEANUP if role=='cleanup' else video_models.video_model(q) if q['route']=='video' else NANO
     if model==CLEANUP:inputs={'sync_mode':False}
-    elif model==H3:inputs=_video_input(q,a['prompt'])
+    elif q['route']=='video':inputs=_video_input(q,a['prompt'])
     else:inputs={'prompt':a['prompt'],'resolution':'2K','aspect_ratio':'1:1' if q.get('guide_generation') else '16:9','num_images':1,'output_format':'png','limit_generations':True,'enable_web_search':False}
     remaining=round(m['authorization']['max_cost_usd']-_result(manifest=m)['spent_estimate_usd'],12)
     auth={'request_authorized':True,'scope_sha256':m['authorization_scope_sha256']}
@@ -1635,15 +1700,31 @@ def _create_run(prepared,poll,transport,*,defer_start=False):
 
 def _generate_legacy(options:dict,*,transport=None)->dict:
     try:
+        if options.get('max_cost_usd') is None:
+            options = options | {'max_cost_usd':0.50}
         poll=_poll(options.get('poll_seconds',45));prepared,missing=_options(options)
         if missing:return _result('NEEDS_INPUT',missing_fields=missing)
-        if prepared['request'].get('camera_view_policy') or prepared['request'].get('guide_generation'):
+        if (prepared['request'].get('camera_view_policy') or prepared['request'].get('guide_generation') or
+                prepared['request'].get('continuity_policy') or 'video_model' in prepared['request']):
             raise WorkflowError('TASK_CONTEXT_REQUIRED')
         return _create_run(prepared,poll,transport)
     except Exception as error:return _result('RUNTIME_REQUIRED' if getattr(error,'code',None)=='RUNTIME_REQUIRED' else 'BLOCKED',reason=getattr(error,'code','WORKFLOW_INTERRUPTED'))
 
 
-def _open_view_run(prepared, target_id, poll, transport):
+def _select_video(prepared, task, transport):
+    """Choose with the unspent shared balance, before opening a paid attempt."""
+    request = prepared['request']
+    if request.get('continuity_policy') and 'video_model' not in request:
+        response = (transport or _transport)('video-rates', None)
+        if response.get('state') != 'PRICED':
+            return _result(response['state'], reason=response.get('block_reason'), task_snapshot=task,
+                           retry=response.get('retry_safe', False), next_action='reopen_same_target')
+        balance = min(Decimal(task['available_estimate_usd']), Decimal(str(prepared['authorization']['max_cost_usd'])))
+        request['video_model'] = video_models.ranked_model(response.get('rates'), balance)
+    return None
+
+
+def _open_profiled_run(prepared, target_id, poll, transport):
     task_path = Path(prepared['request']['task_ref']['task_manifest'])
     directory = task_path.parent/'view-locks'/scope_sha(target_id)
     directory.mkdir(parents=True,exist_ok=True)
@@ -1655,6 +1736,8 @@ def _open_view_run(prepared, target_id, poll, transport):
                     continue
                 existing_path, existing = _load(bound['manifest_path'])
                 comparable = dict(prepared['request'])
+                if comparable.get('continuity_policy') and 'video_model' not in comparable and 'video_model' in existing['request']:
+                    comparable['video_model'] = existing['request']['video_model']
                 if comparable.get('view_guides') and existing['request'].get('view_guides'):
                     wanted = dict(comparable['view_guides'])
                     for role in ('start','end'):
@@ -1664,6 +1747,11 @@ def _open_view_run(prepared, target_id, poll, transport):
                 if existing['request'] != comparable or existing['authorization'] != prepared['authorization']:
                     return _result(path=existing_path,manifest=existing,reason='EXISTING_VIEW_RUN_SCOPE_MISMATCH')
                 return inspect(existing_path)
+            unavailable = _select_video(prepared, task, transport)
+            if unavailable:
+                return unavailable
+            task_ledger.check_history_context(task_path, target_id, _generation_descriptor(
+                prepared['request'], hashlib.sha256(prepared['payload']).hexdigest()))
             initialized = _create_run(prepared,poll,transport,defer_start=True)
     except WorkflowError as err:
         if err.code != 'RUN_LOCKED':
@@ -1674,6 +1762,42 @@ def _open_view_run(prepared, target_id, poll, transport):
     return resume(initialized['run_manifest'],transport=transport,poll_seconds=poll)
 
 
+def _reopen_before_profile_upgrade(options):
+    """Resolve an older bound request before applying source requirements for new videos."""
+    if not options.get('task_manifest'):
+        return None
+    task = task_ledger.inspect_task(options['task_manifest'])
+    for bound in task['runs'].values():
+        if bound.get('parent_run_id') or options.get('target_id') not in (None, bound['target_id']):
+            continue
+        path = Path(bound['manifest_path'])
+        stored = read_json(path)
+        prior = stored.get('request', {})
+        if stored.get('mode') != 'whole_sheet' or prior.get('continuity_policy') or prior.get('route') not in ('sheet','video'):
+            continue
+        previous_options = options | dict(strategy=prior.get('strategy','auto'))
+        if options.get('max_cost_usd') is None:
+            previous_options['max_cost_usd'] = stored['authorization']['max_cost_usd']
+        prepared, missing = _options(previous_options)
+        if missing:
+            return _result('NEEDS_INPUT', missing_fields=missing)
+        request = prepared['request']
+        original = hashlib.sha256(prepared['payload']).hexdigest()
+        target = task['targets'][bound['target_id']]
+        if (target['source_sha256'], target['action'], target['orientation']) != (original, request['action'], request['orientation']):
+            continue
+        _target(task, request, original, bound['target_id'])
+        request['task_ref'] = prior['task_ref']
+        if prior.get('sheet_review_policy'):
+            request['sheet_review_policy'] = prior['sheet_review_policy']
+        if 'video_scale_policy' not in prior:
+            request.pop('video_scale_policy', None)
+        if request != prior or prepared['authorization'] != stored['authorization']:
+            return _result(path=path, manifest=stored, reason='EXISTING_RUN_SCOPE_MISMATCH')
+        return inspect(path)
+    return None
+
+
 def generate(options:dict,*,transport=None)->dict:
     validated_task=None
     try:
@@ -1682,6 +1806,17 @@ def generate(options:dict,*,transport=None)->dict:
                                     frames=options.get('frames'), frame_ms=options.get('frame_ms'))
             if proposed['state'] != 'CLIPS_PLANNED' or len(proposed['clips']) > 1:
                 return proposed
+        implicit = not options.get('strategy') and not options.get('video_model')
+        options = dict(options)
+        if implicit:
+            previous = _reopen_before_profile_upgrade(options)
+            if previous:
+                return previous
+        if not options.get('strategy'):
+            if options.get('action') == 'view_guide':
+                options['strategy'] = 'auto'
+            else:
+                options['strategy'] = 'video' if options.get('video_model') else 'continuity'
         poll=_poll(options.get('poll_seconds',45));prepared,missing=_options(options)
         if missing:return _result('NEEDS_INPUT',missing_fields=missing)
         if not options.get('task_manifest'):raise WorkflowError('TASK_CONTEXT_REQUIRED')
@@ -1690,17 +1825,32 @@ def generate(options:dict,*,transport=None)->dict:
         if not {'provider_animation','alpha_edge_cleanup'}.issubset(task['authorization']['allowed_operations']):raise WorkflowError('OPERATION_NOT_AUTHORIZED')
         validated_task=task
         request = prepared['request']
+        if options.get('max_cost_usd') is None:
+            prepared['authorization']['max_cost_usd'] = float(task['cap_usd'])
+        if implicit and task.get('runs'):
+            for bound in task['runs'].values():
+                if bound['target_id'] != target['target_id'] or bound.get('parent_run_id'):
+                    continue
+                stored = read_json(Path(bound['manifest_path']))
+                prior = stored.get('request', {})
+                if stored.get('mode') == 'whole_sheet' and prior.get('route') in ('sheet','video'):
+                    if options.get('max_cost_usd') is None:
+                        prepared['authorization']['max_cost_usd'] = stored['authorization']['max_cost_usd']
+                    break
         if prepared.get('missing_views'):
             return _result('NEEDS_VIEW_GUIDES', task_snapshot=task, missing_views=prepared['missing_views'],
                            original_sha256=target['source_sha256'], next_action='prepare_and_review_only_missing_views')
-        task_ledger.check_history_context(task_path,target['target_id'],_generation_descriptor(request,target['source_sha256']))
-        if (request['strategy'] in {'auto','video'} and action_profiles.supports_profile(request['action'], request['orientation'])
-                and 'motion_profile' not in request and 'other_anatomy' not in request):
+        descriptor = None if request.get('continuity_policy') and 'video_model' not in request else _generation_descriptor(request,target['source_sha256'])
+        task_ledger.check_history_context(task_path,target['target_id'],descriptor)
+        needs_observations = request.get('continuity_policy') or (
+            request['strategy'] in {'auto','video'} and action_profiles.supports_profile(request['action'], request['orientation'])
+            and 'other_anatomy' not in request)
+        if needs_observations and 'motion_profile' not in request:
             return _result('NEEDS_SOURCE_REVIEW', task_snapshot=task,
                            source_path=str(prepared['source']), source_sha256=hashlib.sha256(prepared['payload']).hexdigest())
         prepared['request']['task_ref']=dict(schema='sprite_task_ref_v1',task_id=task['task_id'],task_manifest=task_path,authorization_sha256=task['authorization_sha256'],target_id=target['target_id'])
-        if request.get('guide_generation') or request.get('view_guides'):
-            return _open_view_run(prepared,target['target_id'],poll,transport)
+        if request.get('guide_generation') or request.get('view_guides') or request.get('continuity_policy'):
+            return _open_profiled_run(prepared,target['target_id'],poll,transport)
         if request['route'] == 'sheet' and not request.get('guide_generation'):
             request['sheet_review_policy'] = sheet_review.POLICY
         if request.get('sheet_review_policy') or request.get('motion_profile') and request['route'] == 'video':
@@ -1780,9 +1930,19 @@ def revise(manifest_path,feedback,*,transport=None,poll_seconds=45,correction=No
 
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__);commands=parser.add_subparsers(dest='command',required=True)
-    gen=commands.add_parser('generate');gen.add_argument('--source');gen.add_argument('--action');gen.add_argument('--orientation');gen.add_argument('--frames',type=int);gen.add_argument('--frame-ms',type=int);gen.add_argument('--canvas',default='source');gen.add_argument('--loop',choices=['auto','true','false'],default='auto');gen.add_argument('--max-cost-usd',type=float,default=.5);gen.add_argument('--max-generation-attempts',type=int,default=2);gen.add_argument('--workspace-root');gen.add_argument('--description');gen.add_argument('--pixel-art',choices=['true','false']);gen.add_argument('--strategy',choices=['auto','sheet','video'],default='auto');gen.add_argument('--ffmpeg-exe');gen.add_argument('--cycle-start-seconds',type=float);gen.add_argument('--cycle-duration-seconds',type=float)
+    gen=commands.add_parser('generate')
+    gen.add_argument('--source');gen.add_argument('--action');gen.add_argument('--orientation')
+    gen.add_argument('--frames',type=int);gen.add_argument('--frame-ms',type=int);gen.add_argument('--canvas',default='source')
+    gen.add_argument('--loop',choices=['auto','true','false'],default='auto')
+    gen.add_argument('--max-cost-usd',type=float);gen.add_argument('--max-generation-attempts',type=int,default=2)
+    gen.add_argument('--workspace-root');gen.add_argument('--description');gen.add_argument('--pixel-art',choices=['true','false'])
+    gen.add_argument('--strategy',choices=['continuity','auto','sheet','video'],
+                     help='New animations default to continuity. Explicit auto and video retain the original routing.')
+    gen.add_argument('--video-model',choices=[*video_models.ALIASES, *video_models.ALIASES.values()],
+                     help='Pin one video endpoint when a specific model was requested.')
+    gen.add_argument('--ffmpeg-exe');gen.add_argument('--cycle-start-seconds',type=float);gen.add_argument('--cycle-duration-seconds',type=float)
     gen.add_argument('--poll-seconds',type=float,default=45)
-    gen.add_argument('--subject-file',help='Agent observations from the original PNG for a lateral action profile.')
+    gen.add_argument('--subject-file',help='Observed anatomy or layer, attachments and scale landmarks from the source PNG.')
     gen.add_argument('--task-manifest');gen.add_argument('--target-id')
     gen.add_argument('--request',dest='request_text');gen.add_argument('--source-orientation')
     gen.add_argument('--start-orientation');gen.add_argument('--guide-library')

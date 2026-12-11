@@ -225,7 +225,10 @@ const endpointModel=role=>role==='pose_edit'?'fal-ai/nano-banana-2/edit':role===
 const encoded=value=>Buffer.from(JSON.stringify(value,(_,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.entries(v).sort(([a],[b])=>a<b?-1:a>b?1:0)):v,2)+'\n');
 
 const VIEW_H3 = 'minimax/h3-max/image-to-video';
-function directionalFixture(t, turn = true) {
+const KLING_4 = 'kling/v4/image-to-video';
+const KLING_3 = 'fal-ai/kling-video/v3/pro/image-to-video';
+const KLING_26 = 'fal-ai/kling-video/v2.6/pro/image-to-video';
+function directionalFixture(t, turn = true, model = VIEW_H3, {guided = true, loop = !turn} = {}) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'directional-h3-'));
   t.after(() => fs.rmSync(temp, {recursive:true, force:true}));
   const run = path.join(temp, 'run'), attempt = path.join(run, 'attempt-01'), dir = path.join(attempt, 'primary');
@@ -244,22 +247,32 @@ function directionalFixture(t, turn = true) {
   const context = {task_ref:{schema:'sprite_task_ref_v1', task_id:'task', task_manifest:path.join(temp,'task.json'),
     authorization_sha256:'a'.repeat(64), target_id:'target'}, run_manifest:path.join(run,'run-manifest.json'),
     run_id:'run', attempt_id:'run:attempt-01', operation_id:'run:attempt-01:primary'};
-  const request = {route:'video', action:turn?'walk_turn':'walk', orientation:'front', loop:!turn, pixel_art:true,
+  const request = {route:'video', action:turn?'walk_turn':'walk', orientation:'front', loop, pixel_art:true,
     task_ref:context.task_ref, motion_profile:{schema:'directional_action_v1'},
     ...(turn?{start_orientation:'left'}:{}), view_guides:{original_sha256:original.sha256,
       start:{sha256:viewA.sha256, orientation:turn?'left':'front'}, ...(turn?{end:{sha256:viewB.sha256,orientation:'front'}}:{})}};
+  if (model !== VIEW_H3) request.video_model = model;
+  if (!guided) {
+    request.orientation = 'left';
+    delete request.view_guides;
+    delete request.motion_profile;
+  }
   const scope = {run_id:'run', source:original, request, authorization:{request_authorized:true, max_cost_usd:1}};
   const seal = hash(encoded(scope));
   fs.writeFileSync(path.join(run, 'scope.json'), encoded(scope));
   fs.writeFileSync(path.join(run, 'scope.sha256'), seal+'\n');
   const manifest = {schema_version:3, mode:'whole_sheet', ...scope, authorization_scope_sha256:seal,
-    attempts:[{attempt_id:context.attempt_id, index:1, prepared:{...source,original_sha256:viewA.sha256},
+    attempts:[{attempt_id:context.attempt_id, index:1, prepared:{...source,original_sha256:guided?viewA.sha256:original.sha256},
       ...(turn?{prepared_end:{...end,original_sha256:viewB.sha256}}:{})}]};
   fs.writeFileSync(context.run_manifest, encoded(manifest));
-  const config = {schema_version:3, model:VIEW_H3, source, ...(turn?{end_source:end}:{}),
+  const config = {schema_version:3, model, source, ...(turn?{end_source:end}:{}),
     input:{prompt:'Follow both gait supports',duration:5,resolution:'768P',prompt_expansion_mode:'balanced',
       enable_safety_checker:true,sync_mode:false,end_image_same_as_start:!turn},
     authorization:{request_authorized:true, scope_sha256:seal, task_context:context}, max_cost_usd:1};
+  if (model !== VIEW_H3) {
+    config.input = {prompt:config.input.prompt, duration:5, end_image_same_as_start:loop,
+      ...(model === KLING_4 ? {resolution:'720p',hdr:false} : {generate_audio:false})};
+  }
   fs.writeFileSync(path.join(dir, 'config.json'), encoded(config));
   return {dir,run,context,config,manifest,viewA,viewB,end};
 }
@@ -269,6 +282,172 @@ function directionalPrice(c) {
     String(url).startsWith('https://api.fal.ai/')?json({prices:[{endpoint_id:VIEW_H3,currency:'USD',unit:'seconds',unit_price:.0125}]}):
       new Response('<html><head><link rel="canonical" href="https://fal.ai/models/minimax/h3-max/image-to-video"></head><body><p>Video costs $0.0125 per second at 480p, $0.02 per second at 768p.</p></body></html>')});
 }
+
+const klingPrices = [
+  {model:KLING_4, base:'0.157', amount:'0.942', queue:'kling/v4'},
+  {model:KLING_3, base:'0.14', amount:'0.84', queue:'fal-ai/kling-video'},
+  {model:KLING_26, base:'0.07', amount:'0.42', queue:'fal-ai/kling-video'},
+];
+
+function closedApiPage(model, unitPrice) {
+  return {prices:[{endpoint_id:model, currency:'USD', unit:model === MODEL ? 'images' : 'seconds',
+    unit_price:unitPrice}], has_more:false, next_cursor:null};
+}
+
+async function klingPrice(c, body) {
+  const calls = [];
+  const result = await runCommand('pricing', c.dir, {key:'fixture', now:()=>NOW, fetchImpl:async (url, init) => {
+    calls.push({url:String(url), method:init.method, headers:init.headers});
+    return json(body);
+  }});
+  return {result, calls};
+}
+
+for (const {model, base, amount, queue} of klingPrices) {
+  test(`managed ${model} prices six seconds, sends its native keyframes and resumes its video`, async t => {
+    for (const {turn, guided, loop} of [
+      {turn:true,guided:true,loop:false}, {turn:false,guided:true,loop:true}, {turn:false,guided:false,loop:false},
+    ]) {
+      const c = directionalFixture(t, turn, model, {guided, loop});
+      const {result, calls} = await klingPrice(c, closedApiPage(model, base));
+      assert.equal(result.state, 'PRICED', result.block_reason);
+      const priceUrl = 'https://api.fal.ai/v1/models/pricing?endpoint_id=' + encodeURIComponent(model);
+      assert.deepEqual(calls, [{url:priceUrl, method:'GET', headers:{Authorization:'Key fixture'}}]);
+      assert.equal(result.quote.estimated_cost_usd_decimal, amount);
+      const receipt = JSON.parse(fs.readFileSync(result.quote.receipt_path));
+      assert.equal(receipt.sources.length, 1);
+      assert.equal(receipt.input_duration_seconds, 5);
+      assert.equal(receipt.reserved_units, 6);
+      assert.equal(receipt.planning_basis, 'configured_duration+1_reserved_output_second');
+      assert.equal(receipt.effective_unit_price_usd, Number(base));
+      const data = file => 'data:image/png;base64,' + fs.readFileSync(file).toString('base64');
+      const start = data(c.config.source.path);
+      const expected = {prompt:c.config.input.prompt, start_image_url:start,
+        ...(turn || loop ? {end_image_url:turn ? data(c.end.path) : start} : {}),
+        ...(model === KLING_4 ? {duration:5,resolution:'720p',hdr:false} : {duration:'5',generate_audio:false})};
+      const events = [];
+      const bytes = endpointMp4({duration:5});
+      const requestUrl = 'https://queue.fal.run/' + queue + '/requests/kling-example';
+      const statusUrl = requestUrl + '/status?logs=0';
+      const media = 'https://v3b.fal.media/files/example/output.mp4';
+      let complete = false;
+      const fetchImpl = async (url, init) => {
+        events.push({url:String(url), method:init.method, authorization:init.headers.Authorization, body:init.body});
+        if (init.method === 'POST') return json({request_id:'kling-example', status_url:requestUrl+'/status', response_url:requestUrl});
+        if (url === statusUrl) return json({status:complete ? 'COMPLETED' : 'IN_QUEUE', request_id:'kling-example'});
+        if (url === requestUrl) return json({video:{url:media, file_name:'output.mp4', content_type:'video/mp4', file_size:bytes.length}});
+        return new Response(bytes);
+      };
+      const options = {key:'fixture', now:()=>NOW+1, fetchImpl};
+      const first = await runCommand('execute', c.dir, {...options, taskBridge:bridge(c)});
+      assert.equal(first.state, 'IN_QUEUE', first.block_reason);
+      complete = true;
+      const done = await runCommand('execute', c.dir, {...options, taskBridge:bridge(c,{id:'kling-example',started:true})});
+      assert.equal(done.state, 'DOWNLOADED', done.block_reason);
+      assert.equal(path.basename(done.raw_path), 'raw.mp4');
+      assert.deepEqual(fs.readFileSync(done.raw_path), bytes);
+      assert.deepEqual(events.map(e=>[e.method,e.url]), [['POST','https://queue.fal.run/'+model], ['GET',statusUrl],
+        ['GET',statusUrl], ['GET',requestUrl], ['GET',media]]);
+      assert.deepEqual(JSON.parse(events[0].body), expected);
+      assert.equal(events.at(-1).authorization, undefined);
+    }
+  });
+}
+
+test('Kling rejects unauthorized input, changed guides and a model outside the sealed request before pricing', async t => {
+  const valid = directionalFixture(t,true,KLING_3);
+  assert.equal((await klingPrice(valid,closedApiPage(KLING_3,'0.14'))).result.state,'PRICED');
+  const changes = [
+    c=>{delete c.config.authorization.task_context;}, c=>{c.config.model=KLING_26;},
+    c=>{c.config.input.generate_audio=true;}, c=>{c.config.input.multi_prompt=[];},
+    c=>{c.config.input.duration='5';}, c=>{c.config.input.end_image_same_as_start=true;},
+    c=>{c.config.input.prompt='a'.repeat(2501);}, c=>{delete c.config.end_source;},
+    c=>{c.config.end_source=c.config.source;}, c=>fs.appendFileSync(c.viewB.path,'changed'),
+    c=>{c.config.model='fal-ai/kling-video/v3/standard/image-to-video';},
+  ];
+  for (const change of changes) {
+    const c = directionalFixture(t,true,KLING_3);
+    change(c);
+    fs.writeFileSync(path.join(c.dir,'config.json'), encoded(c.config));
+    const {result, calls} = await klingPrice(c,closedApiPage(c.config.model,'0.14'));
+    assert.equal(result.state, 'BLOCKED');
+    assert.equal(calls.length, 0);
+  }
+  for (const key of ['hdr','resolution']) {
+    const c = directionalFixture(t,true,KLING_4);
+    c.config.input[key] = key === 'hdr' ? true : '1080p';
+    fs.writeFileSync(path.join(c.dir,'config.json'), encoded(c.config));
+    const {result,calls} = await klingPrice(c,closedApiPage(KLING_4,'0.157'));
+    assert.equal(result.state, 'BLOCKED');
+    assert.equal(calls.length, 0);
+  }
+});
+
+test('Kling reproves a single flat account rate and checks cap, source drift and UNKNOWN before posting', async t => {
+  for (const outcome of ['conditional archive','cap','changed guide','unknown']) {
+    const c = directionalFixture(t,true,KLING_4);
+    if (outcome === 'cap') {
+      c.config.max_cost_usd = 0.94;
+      fs.writeFileSync(path.join(c.dir,'config.json'),encoded(c.config));
+    }
+    const quote = (await klingPrice(c,closedApiPage(KLING_4,'0.157'))).result;
+    assert.equal(quote.state,'PRICED',quote.block_reason);
+    if (outcome === 'conditional archive') {
+      const altered = closedApiPage(KLING_4,'0.157');
+      altered.prices[0].resolution_multipliers = {'720p':2};
+      const receipt = JSON.parse(fs.readFileSync(quote.quote.receipt_path));
+      const archive = path.join(path.dirname(quote.quote.receipt_path),receipt.sources[0].archive_file);
+      fs.writeFileSync(archive,encoded(altered));
+      receipt.sources[0].body_sha256 = hash(encoded(altered));
+      fs.writeFileSync(quote.quote.receipt_path,encoded(receipt));
+    }
+    let requests = 0;
+    const taskBridge = bridge(c,{started:outcome==='unknown',hook:command=>{
+      if (outcome === 'changed guide' && command === 'before-submit') fs.appendFileSync(c.end.path,'changed');
+    }});
+    const result = await runCommand('execute',c.dir,{key:'fixture',now:()=>NOW+1,taskBridge,
+      fetchImpl:async ()=>{requests++;return json({});}});
+    assert.equal(result.block_reason,{'conditional archive':'PRICE_RECEIPT_INVALID',cap:'COST_CAP_EXCEEDED',
+      'changed guide':'TASK_SOURCE_PROVENANCE_MISMATCH',unknown:'SUBMISSION_CLAIM_WITHOUT_REQUEST_ID'}[outcome]);
+    assert.equal(requests, 0);
+  }
+});
+
+test('video-rates discovers verified account rates without authorization to submit or a job', async () => {
+  const prices = new Map([...klingPrices.map(c=>[c.model,c.base]), [MODEL,'0.01']]);
+  const observations = [];
+  const fetchImpl = async (url, init) => {
+    const match = new URL(url).searchParams.get('endpoint_id');
+    observations.push([init.method,String(url),init.headers.Authorization]);
+    return json(closedApiPage(match,prices.get(match)));
+  };
+  const result = await runCommand('video-rates',undefined,{key:'fixture',fetchImpl});
+  assert.equal(result.state,'PRICED',result.block_reason);
+  assert.deepEqual(result.rates,Object.fromEntries(prices));
+  assert.deepEqual(observations.sort(),Array.from(prices.keys(),id=>['GET',
+    'https://api.fal.ai/v1/models/pricing?endpoint_id='+encodeURIComponent(id),'Key fixture']).sort());
+  const missing = await runCommand('video-rates',undefined,{key:'',fetchImpl});
+  assert.equal(missing.state,'KEY_SETUP_REQUIRED');
+  assert.equal(observations.length,4);
+});
+
+test('video-rates excludes unavailable or conditional video prices and blocks when cleanup cannot be priced',async () => {
+  const fetchImpl = async (url) => {
+    const id = new URL(url).searchParams.get('endpoint_id');
+    if (id === KLING_4) return new Response(null,{status:503});
+    const page = closedApiPage(id,id === MODEL ? '0.01' : '0.07');
+    if (id === KLING_3) page.prices[0].audio_multipliers={on:2};
+    return json(page);
+  };
+  const partial = await runCommand('video-rates',undefined,{key:'fixture',fetchImpl});
+  assert.equal(partial.state,'PRICED',partial.block_reason);
+  assert.deepEqual(partial.rates,{[KLING_26]:'0.07',[MODEL]:'0.01'});
+  const unavailable = await runCommand('video-rates',undefined,{key:'fixture',fetchImpl:async url=>
+    String(url).includes(encodeURIComponent(MODEL)) ? json({...closedApiPage(MODEL,'0.01'),has_more:true,next_cursor:'next'})
+      : fetchImpl(url)});
+  assert.equal(unavailable.block_reason,'PRICE_NOT_VERIFIABLE');
+  assert.equal(unavailable.rates,undefined);
+});
 
 test('reviewed H3 sends both exact guided images, recovers known ID and keeps marked UNKNOWN off the network',async t=>{
   for (const turn of [true, false]) {
@@ -662,15 +841,6 @@ test('endpoint no-media with inline image seals v2 typed proof and same ID recov
   assert.equal(body.length, 2_973_863);
   assert.equal(hash(body), 'a1bc8dd3040a07f35b48876c92723083259ae362f4e2b151fa0ee4bc083b29c4');
   assert.ok(body.includes('data:image/png;base64,'));
-  const c=endpointFixture();const {response,calls}=await noMediaExecute(c,{body});assert.equal(response.state,'RESULT_INVALID');assert.equal(response.block_reason,'PROVIDER_NO_MEDIA_GENERATED');assert.equal(response.request_id,'no-media-fixture');assert.equal(calls.posts,1);assert.equal(calls.gets,2);assert.equal(JSON.stringify(response).includes('data:image'),false);
-  const p=JSON.parse(fs.readFileSync(path.join(c.dir,'result-invalid.json')));assert.equal(p.schema,'sprite_endpoint_invalid_result_v2');assert.equal(p.result.http_status,422);assert.deepEqual(p.result.headers,{x_fal_needs_retry:null});assert.equal(p.download,null);assert.equal(p.result.body_sha256,hash(body));assert.equal(validateEndpointInvalidResultEvidence(...invalidResultArguments(c)).reason,'PROVIDER_NO_MEDIA_GENERATED');
-  let network=0;const resumed=await runCommand('execute',c.dir,{key:'',taskBridge:endpointBridge(c,{id:'no-media-fixture',started:true}),fetchImpl:async()=>{network++;}});assert.equal(resumed.state,'RESULT_INVALID');assert.equal(network,0);
-});
-
-test('endpoint no-media actual recorded body seals v2 typed proof and same ID recovers without network',async(t)=>{
-  const fixturePath=process.env.TOWER_SPRITE_NO_MEDIA_FIXTURE;
-  if(!fixturePath||!fs.existsSync(fixturePath)){t.skip('Private recorded response is not distributed; set TOWER_SPRITE_NO_MEDIA_FIXTURE to opt in.');return;}
-  const body=fs.readFileSync(fixturePath);assert.equal(body.length,2973863);assert.equal(hash(body),'608adcbfb46f8791a2ad140296051b46c1a37bc338bd0b7aecab3176cbe07ab7');
   const c=endpointFixture();const {response,calls}=await noMediaExecute(c,{body});assert.equal(response.state,'RESULT_INVALID');assert.equal(response.block_reason,'PROVIDER_NO_MEDIA_GENERATED');assert.equal(response.request_id,'no-media-fixture');assert.equal(calls.posts,1);assert.equal(calls.gets,2);assert.equal(JSON.stringify(response).includes('data:image'),false);
   const p=JSON.parse(fs.readFileSync(path.join(c.dir,'result-invalid.json')));assert.equal(p.schema,'sprite_endpoint_invalid_result_v2');assert.equal(p.result.http_status,422);assert.deepEqual(p.result.headers,{x_fal_needs_retry:null});assert.equal(p.download,null);assert.equal(p.result.body_sha256,hash(body));assert.equal(validateEndpointInvalidResultEvidence(...invalidResultArguments(c)).reason,'PROVIDER_NO_MEDIA_GENERATED');
   let network=0;const resumed=await runCommand('execute',c.dir,{key:'',taskBridge:endpointBridge(c,{id:'no-media-fixture',started:true}),fetchImpl:async()=>{network++;}});assert.equal(resumed.state,'RESULT_INVALID');assert.equal(network,0);

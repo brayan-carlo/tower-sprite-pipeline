@@ -41,7 +41,7 @@ En el nivel superior, `fauna_variant` nombra la variante del GIF (p. ej. `cuervo
 
 ## Construcción y reproducción
 
-Desde la raíz de la skill, usa Python con Pillow, NumPy y FFmpeg. El [ejemplo del puesto lunar](../docs/LIVING-MAPS.md) incluye el arte y una receta ejecutable para comprobar la instalación.
+Desde la raíz de la skill, usa Python con Pillow, NumPy y FFmpeg. El [ejemplo del puesto lunar](../README.md#probar-un-mapa) incluye el arte y una receta ejecutable para comprobar la instalación.
 
 ```text
 python -B scripts/background_scene.py original.png receta.json directorio-nuevo --approved
@@ -61,11 +61,25 @@ enemy = Actor(sprite_rgba, (left, top), feet_y)
 frame = compose_frame(scene, frame_index, include_fauna=False, actors=[enemy])
 ```
 
+## Generación de una capa aislada
+
+Para animar con fal un animal, un adorno o una pieza móvil, conserva la imagen completa de referencia y un PNG aislado del elemento. La tarea comparte presupuesto con las demás capas. Asocia el objetivo al SHA-256 del PNG y a `requirements.background_layer_scope`, obtenido con `background_provider.layer_scope(map_path, layer_id)`. Pasa a `prepare` el mapa, la capa, el objetivo, el registro de la tarea, la orientación, la descripción y el directorio externo. Para el aleteo de un ave existe el perfil `fly`. Para otra especie, un paño o una pieza, declara `action` y `motion` con `subject`, dos referencias visibles en `anchors` y tres fases en `phases`.
+
+```python
+from background_provider import prepare
+
+result = prepare({**options, "strategy": "continuity"})
+```
+
+Para una acción que termina, como un impacto o una recarga, incluye `loop=False` en las opciones de la capa y describe su pose final en la última fase. Para un ambiente repetitivo, `loop=True` mantiene el cierre del ciclo. Comprueba la transición final en el contexto del mapa o la torreta.
+
+Para una capa nueva, omitir `strategy` también elige el modelo mediante los precios vigentes y el saldo compartido. En una prueba con transporte simulado, pásalo mediante `prepare(options, transport=transport)`. Cuando exista un manifiesto, consulta el importe de video y limpieza con `quote(run_manifest)`. `start` permite un intento de generación para esa capa. Una operación pendiente se retoma con `resume` sobre el mismo manifiesto. Un envío incierto conserva su reserva y sólo puede retomarse si se recupera su identificador.
+
+Reproduce el clip a la cadencia de juego y usa `review_raw` para documentar cada par seleccionado, incluido el cierre del bucle. Sigue la unión del ala con el tórax, la costura del paño o el eje de la pieza a través de ambas poses. Usa `select_frames` si el mismo clip contiene una transición mejor. Tras la limpieza, devuelve los PNG al origen y plano de su capa, conserva las demás pistas y comprueba cómo el animal aparece o queda oculto al componerlo con los sólidos del mapa. [Selección de modelos](generic-sprite-sheet-workflow.md#model-selection-for-new-motion) · [Revisión de transiciones](lateral-action-review.md#reviewing-adjacent-frames)
+
 ## Revisión
 
 En mapas con transparencia, las capas ambientales marcadas `blend=source-atop` colorean la superficie existente. Para reproducirlas, mezclar los canales RGB usando el alfa del recorte como peso y conservar el alfa del destino. Para las demás capas se usa la composición alfa normal. El fondo totalmente transparente sigue dejando ver el juego por debajo.
-
-Para una capa que necesite generación externa, conserva el mapa, el PNG aislado de la capa y un único registro de presupuesto para el encargo. En el registro, asocia el objetivo al SHA-256 del PNG aislado y a `requirements.background_layer_scope`, obtenido con `background_provider.layer_scope(map_path, layer_id)`. Usa `prepare(options)` con esas rutas e identidades, descripción, orientación y directorio externo. El preset de aleteo usa `fly`. Para otra acción, facilita `action` y `motion` con el sujeto, dos referencias visibles y tres fases. Verifica el importe conjunto de vídeo y limpieza con `quote(run_manifest)`. Antes de `start`, comprueba la autorización real y el tope acumulado. Retoma el mismo manifiesto con `resume`. Si el envío es incierto y carece de identificador recuperable, conserva ese estado. Revisa el vídeo y las poses seleccionadas antes de liberar la limpieza con `review_raw`. Si la selección automática corta la acción, usa `select_frames` sobre el vídeo existente. Revisa también los PNG transparentes en el mapa. Las reservas operativas y el importe facturado son datos distintos.
 
 Comprueba tres vueltas a cadencia normal, la transición del último paso al primero, los bordes del agua cuando la haya, los anclajes y los contornos que se descubren. Compara el exterior de las máscaras con la base PNG. Si se exportó una variante con fauna, coteja los dos GIF decodificados fuera de su recorrido. Conserva el fondo y las capas PNG como referencia de color. Registra el tramo revisado, el hallazgo y la corrección. Al cambiar una capa, comprueba las que el usuario ya aprobó. Distingue revisión técnica, aceptación artística y uso probado en el juego.
 

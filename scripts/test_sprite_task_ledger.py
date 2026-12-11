@@ -3,7 +3,6 @@ import json
 import hashlib
 import copy
 import multiprocessing
-import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -142,6 +141,91 @@ class LedgerTests(unittest.TestCase):
 
     def test_missing_module_is_real_red(self):
         self.assertEqual('0', ledger.inspect_task(self.manifest)['reserved_total_usd'])
+
+    def test_only_a_new_task_without_history_can_default_its_cap_to_two_dollars(self):
+        previous = ledger.inspect_task(self.manifest)
+        auth = dict(previous['authorization'])
+        auth.pop('cap_usd')
+        targets = list(previous['targets'].values())
+        new = ledger.create_task(self.root, auth, targets)
+        state = ledger.inspect_task(new['task_manifest'])
+        self.assertEqual(('2', '2', '0'), (state['authorization']['cap_usd'], state['available_estimate_usd'],
+                                          state['reserved_total_usd']))
+        self.assertEqual(previous, ledger.inspect_task(self.manifest))
+        requirement = dict(schema='sprite_history_requirement_v1', migration_id='old', bundle_sha256=Q)
+        self.blocked('TASK_SCHEMA_INVALID', ledger.create_task, self.root, auth, targets, historical_import=requirement)
+
+    def test_switching_video_models_requires_terminal_evidence_and_an_independent_reservation(self):
+        task = self.manifest
+        self.run_bind('first')
+        self.run_bind('second')
+        first = self.descriptor('video')
+        second = self.descriptor('video', model='fal-ai/kling-video/v2.6/pro/image-to-video')
+        policy = dict(raw_review_policy='continuous_motion_v1')
+        first_sha = ledger.begin_attempt(task, 'first', 'a1', first, **policy)
+        ledger.reserve_plan(task, 'first', 'a1', first_sha, [self.op('a1:primary', '.3')])
+        ledger.mark_submission(task, 'a1:primary')
+        self.blocked('TASK_SUBMISSION_UNRESOLVED', ledger.begin_attempt, task, 'second', 'a2', second, **policy)
+        ledger.record_outcome(task, 'a1:primary', dict(status='pending', provider_request_id='id-h3', evidence='queue'))
+        self.blocked('TASK_SUBMISSION_UNRESOLVED', ledger.begin_attempt, task, 'second', 'a2', second, **policy)
+        self.assertEqual(dict(submit_allowed=False, provider_request_id='id-h3'), ledger.mark_submission(task, 'a1:primary'))
+        ledger.record_outcome(task, 'a1:primary', dict(status='completed', provider_request_id='id-h3', evidence='decoded'))
+        defect, evidence = 'raw_motion:continuity', 'review of the decoded clip'
+        ledger.record_review(task, 'first', 'a1', 'reject', [defect], evidence)
+        correction = dict(defect=defect, plan='Maintain wing cadence throughout the loop', evidence=evidence)
+        self.blocked('TASK_STRATEGY_COLLISION', ledger.begin_attempt, task, 'first', 'a1', second, **policy)
+        terminal = ledger.inspect_task(task)
+        self.blocked('TASK_STRATEGY_COLLISION', ledger.begin_attempt, task, 'first', 'different-attempt', second,
+                     correction=correction, **policy)
+        self.assertEqual(terminal, ledger.inspect_task(task))
+        self.blocked('TASK_CORRECTION_REQUIRED', ledger.begin_attempt, task, 'second', 'a2', second, **policy)
+        second_sha = ledger.begin_attempt(task, 'second', 'a2', second, correction=correction, **policy)
+        self.assertNotEqual(first_sha, second_sha)
+        self.blocked('TASK_OPERATION_COLLISION', ledger.reserve_plan, task, 'second', 'a2', second_sha,
+                     [self.op('a2:primary', '.42', provider_request_id='id-h3')])
+        self.blocked('TASK_BUDGET_EXCEEDED', ledger.reserve_plan, task, 'second', 'a2', second_sha,
+                     [self.op('a2:primary', '.71')])
+        ledger.reserve_plan(task, 'second', 'a2', second_sha, [self.op('a2:primary', '.42')])
+        self.assertEqual(('0.72', '0.28'), tuple(ledger.inspect_task(task)[k] for k in ('reserved_total_usd', 'available_estimate_usd')))
+
+    def test_continuous_review_cannot_downgrade_or_rebuy_the_same_repeated_defect(self):
+        task = self.manifest
+        model = 'fal-ai/kling-video/v3/pro/image-to-video'
+        descriptor = self.descriptor('video', model=model)
+        policy = dict(raw_review_policy='continuous_motion_v1')
+        for name in ('one', 'two', 'three'):
+            self.run_bind(name)
+        correction = None
+        for name in ('one', 'two'):
+            sha = ledger.begin_attempt(task, name, name, descriptor, 3, correction, **policy)
+            self.blocked('TASK_STRATEGY_COLLISION', ledger.begin_attempt, task, name, name, descriptor, 3, correction)
+            op = name + ':primary'
+            ledger.reserve_plan(task, name, name, sha, [self.op(op, '.2')])
+            ledger.mark_submission(task, op)
+            ledger.record_outcome(task, op, dict(status='completed', provider_request_id='id-' + name, evidence='decoded'))
+            defect = 'raw_motion:continuity'
+            ledger.record_review(task, name, name, 'reject', [defect], name + ' decoded raw review')
+            correction = dict(defect=defect, plan='Continue the tail motion after frame ' + name, evidence=name + ' decoded raw review')
+        self.blocked('RAW_STRATEGY_EXHAUSTED', ledger.begin_attempt, task, 'three', 'three', descriptor, 3, correction, **policy)
+        changed = self.descriptor('video', model='kling/v4/image-to-video')
+        self.blocked('RAW_STRATEGY_EXHAUSTED', ledger.begin_attempt, task, 'three', 'three', changed, 3, correction, **policy)
+
+    def test_sealed_legacy_kling_history_replays_and_blocks_equivalent_or_unknown_conditioning(self):
+        for model in ('fal-ai/kling-video/v3/pro/image-to-video', 'fal-ai/kling-video/v2.6/pro/image-to-video',
+                      'kling/v4/image-to-video'):
+            for conditioning, reason in [('single_source', 'TASK_HISTORY_MECHANISM_CLOSED'), (None, 'TASK_HISTORY_UNRESOLVED')]:
+                with self.subTest(model=model, conditioning=conditioning):
+                    bundle = self.history_bundle()
+                    bundle['attempts'][0]['mechanism'].update(route='video', model=model, conditioning=conditioning,
+                                                              resolution='legacy_unsupported', current_descriptor=None)
+                    self.history_task(bundle)
+                    ledger.import_task_history(self.manifest, bundle)
+                    state = ledger.inspect_task(self.manifest)
+                    self.assertEqual(bundle['attempts'][0], state['historical_attempts']['old-generation'])
+                    self.assertEqual('0.4', state['reserved_total_usd'])
+                    self.blocked(reason, ledger.check_history_context, self.manifest, 'wolf', self.descriptor('video', model=model))
+                    self.assertIsNone(ledger.check_history_context(self.manifest, 'wolf', self.descriptor('video')))
+                    self.assertEqual(state, ledger.inspect_task(self.manifest))
 
     def budget_authorization(self, increase_id='synthetic-increase-1', expected='1', cap='1.5', **changes):
         state = ledger.inspect_task(self.manifest)
@@ -2322,23 +2406,6 @@ class EndpointLedgerTests(unittest.TestCase):
                 else:self.assertEqual('ok',outcomes[action])
                 op=ledger.inspect_task(self.manifest)['operations'][ctx['aid']+':pose_edit']
                 self.assertFalse(op['submission_started'] and op['status']=='released')
-
-    def test_frozen_final_history_bundle_replay_exact_finances_and_idempotence(self):
-        # Read-only historical evidence; fresh journal lives exclusively in TemporaryDirectory.
-        configured=os.environ.get('TOWER_SPRITE_PRIVATE_HISTORY_DIR')
-        if not configured:self.skipTest('Private history is not distributed; set TOWER_SPRITE_PRIVATE_HISTORY_DIR to opt in')
-        frozen=Path(configured)
-        manifest=json.loads((frozen/'task.json').read_text('utf-8'))
-        event=json.loads((frozen/'events'/'00000001.json').read_text('utf-8'));bundle=event['payload']['bundle']
-        self.assertEqual('58f3d3a6d5d85d5746ecdd28ef1b6516097d0d53ba726d3b10ac0e6ff140b132',self.digest(bundle))
-        task=ledger.create_task(self.root,manifest['authorization'],list(manifest['targets'].values()),historical_import=manifest['historical_import'])['task_manifest']
-        ledger.import_task_history(task,bundle);first=ledger.inspect_task(task)
-        self.assertEqual(115,first['historical_attempt_count']);self.assertEqual(81,len(first['imports']))
-        self.assertEqual('28.092',first['reserved_total_usd']);self.assertEqual('29.232',first['cap_usd']);self.assertEqual('1.14',first['available_estimate_usd'])
-        ledger.import_task_history(task,bundle);self.assertEqual(first['sequence'],ledger.inspect_task(task)['sequence'])
-        descriptor=self.endpoint_descriptor();descriptor['inputs'][0]['sha256']=manifest['targets']['stone_golem-run']['source_sha256']
-        self.assertIsNone(ledger.check_history_context(task,'stone_golem-run',descriptor))
-        self.assertEqual(bundle,json.loads((Path(task).parent/'events'/'00000001.json').read_text('utf-8'))['payload']['bundle'])
 
     def test_synthetic_history_replay_preserves_exact_finances_and_is_idempotent(self):
         # Evidence paths are opaque historical labels. This spelling is absolute on POSIX and Windows.

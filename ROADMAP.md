@@ -1,5 +1,12 @@
 # Public roadmap
 
+## Available on main from 11 December 2026
+
+- Animate turret mechanisms in eight directions with independent projectiles, release and reload. Keep the aiming action separate from ambient tracks and validate fixed supports and foreground occlusion.
+- Share wind direction and gusts between fabrics, preserve material-specific amplitude and delay, and animate masked liquids inside fixed containers. Heading-specific ambient tracks retain the scene clock.
+- Export native Unity prefabs and a map scene using the same editable recipes. Archive, serialization and C# checks are available; observing the development pilot in Editor Play is the next engine acceptance step.
+- Select new managed video motion within the shared task budget and require adjacent-frame continuity observations before cleanup. [Current checks and limits](docs/STATUS.md)
+
 ## Shipped on 30 November 2026
 
 - Plan a single walk, lateral run, attack or walking turn from a short request. Preserve intensity, equipment, direction, frame count and timing in the working contract.

@@ -13,6 +13,11 @@ const CLEANUP = "fal-ai/ideogram/remove-background";
 const WAN = "fal-ai/wan-motion";
 const DREAM = "fal-ai/bytedance/dreamactor/v2";
 const H3 = "minimax/h3-max/image-to-video";
+const KLING_V4 = "kling/v4/image-to-video";
+const KLING_MODELS = new Set([
+  KLING_V4, "fal-ai/kling-video/v3/pro/image-to-video", "fal-ai/kling-video/v2.6/pro/image-to-video",
+]);
+const IMAGE_VIDEO_MODELS = new Set([H3, ...KLING_MODELS]);
 const FLF = "fal-ai/wan-flf2v";
 const SEEDREAM = "fal-ai/bytedance/seedream/v4.5/edit";
 const SEEDREAM_VARIANT = "seedream45_a_identity_v1";
@@ -38,9 +43,9 @@ const ENDPOINT_SCHEMAS = {
   [CLEANUP]: { name: "IdeogramRemoveBackgroundInput", sha256: "20a65966f81b36ab7c815f7e65f0294393156ee142e541796d1690396a7377f3" },
 };
 const H3_PUBLIC_URL = `https://fal.ai/models/${H3}`;
-const MODELS = new Set([NANO, CLEANUP, WAN, DREAM, H3]);
+const MODELS = new Set([NANO, CLEANUP, WAN, DREAM, ...IMAGE_VIDEO_MODELS]);
 const GUIDED_MODELS = new Set([WAN, DREAM]);
-const VIDEO_MODELS = new Set([WAN, DREAM, H3, FLF, VACE]);
+const VIDEO_MODELS = new Set([WAN, DREAM, FLF, VACE, ...IMAGE_VIDEO_MODELS]);
 const PRICE_MAX_AGE_MS = 900_000;
 const PRICE_FUTURE_SKEW_MS = 30_000;
 const MAX_PRICING_BYTES = 5 * 1024 * 1024;
@@ -181,6 +186,14 @@ function validateInput(model, input, managed = false) {
       || typeof input.prompt !== "string" || !input.prompt.trim() || input.prompt.length > 10_000
       || input.duration !== 5 || input.resolution !== "768P" || input.prompt_expansion_mode !== "balanced"
       || input.enable_safety_checker !== true || input.sync_mode !== false || typeof input.end_image_same_as_start !== "boolean") throw failure("CONFIG_INVALID");
+  } else if (KLING_MODELS.has(model)) {
+    if (!managed) throw failure("TASK_CONTEXT_REQUIRED");
+    const v4 = model === KLING_V4;
+    const modeFields = v4 ? ["resolution", "hdr"] : ["generate_audio"];
+    if (!exactKeys(input, ["prompt", "duration", "end_image_same_as_start", ...modeFields])
+      || typeof input.prompt !== "string" || !input.prompt.trim() || [...input.prompt].length > (v4 ? 26_000 : 2_500)
+      || input.duration !== 5 || typeof input.end_image_same_as_start !== "boolean"
+      || (v4 ? input.resolution !== "720p" || input.hdr !== false : input.generate_audio !== false)) throw failure("CONFIG_INVALID");
   } else if (model === DREAM) {
     if (!exactKeys(input, ["trim_first_second"]) || input.trim_first_second !== true) throw failure("CONFIG_INVALID");
   }
@@ -191,17 +204,21 @@ function directionalSources(root, config, sourceBytes) {
   const attemptDir = path.dirname(root), runDir = path.dirname(attemptDir);
   const number = /^attempt-0([1-3])$/.exec(path.basename(attemptDir));
   const scopePath = path.join(runDir, "scope.json");
-  if (path.basename(root) !== "primary" || !number || !fs.existsSync(scopePath) || config.model !== H3) {
-    if (pair) throw failure("TASK_SCOPE_MISMATCH");
+  const kling = KLING_MODELS.has(config.model);
+  if (path.basename(root) !== "primary" || !number || !fs.existsSync(scopePath) || !IMAGE_VIDEO_MODELS.has(config.model)) {
+    if (pair || kling) throw failure("TASK_SCOPE_MISMATCH");
     return null;
   }
   const code = "TASK_SOURCE_PROVENANCE_MISMATCH";
   const scopeRecord = readJsonFile(scopePath, code), scope = scopeRecord.value, request = scope?.request;
+  if ((kling || Object.hasOwn(request ?? {}, "video_model")) && (request?.video_model !== config.model
+    || request?.route !== "video" || request.loop !== config.input.end_image_same_as_start)) throw failure("TASK_SCOPE_MISMATCH");
   const guides = request?.view_guides;
-  if (!guides && !pair && request?.motion_profile?.schema !== "directional_action_v1") return null;
+  const guided = Boolean(guides || pair || request?.motion_profile?.schema === "directional_action_v1");
+  if (!guided && !kling) return null;
   const task = config.authorization.task_context, scopeSha256 = sha256(scopeRecord.bytes);
   const manifestPath = path.join(runDir, "run-manifest.json");
-  if (!isObject(guides) || !task || task.run_id !== path.basename(runDir) || task.run_id !== scope.run_id
+  if ((guided && !isObject(guides)) || !task || task.run_id !== path.basename(runDir) || task.run_id !== scope.run_id
     || task.attempt_id !== `${task.run_id}:${path.basename(attemptDir)}` || task.operation_id !== task.attempt_id + ":primary"
     || !samePath(task.run_manifest, manifestPath) || !canonicalBytes(task.task_ref).equals(canonicalBytes(request.task_ref))
     || config.authorization.scope_sha256 !== scopeSha256 || regularBytes(path.join(runDir, "scope.sha256"), code, 128).toString().trim() !== scopeSha256) throw failure(code);
@@ -211,14 +228,14 @@ function directionalSources(root, config, sourceBytes) {
     || ["run_id", "source", "request", "authorization"].some(key => !canonicalBytes(scope[key]).equals(canonicalBytes(manifest[key])))
     || attempt?.index !== Number(number[1]) || attempt.attempt_id !== task.attempt_id) throw failure(code);
   const turn = request.action === "walk_turn";
-  if (request.route !== "video" || (!turn && !["walk","attack"].includes(request.action))
-    || pair !== turn || Object.hasOwn(guides,"end") !== turn || Object.hasOwn(attempt,"prepared_end") !== turn
+  if ((guided && !turn && !["walk","attack"].includes(request.action)) || request.route !== "video"
+    || pair !== turn || (guided && Object.hasOwn(guides,"end") !== turn) || Object.hasOwn(attempt,"prepared_end") !== turn
     || typeof request.loop !== "boolean" || request.loop !== config.input.end_image_same_as_start || (turn && request.loop)
-    || guides.start?.orientation !== (turn ? request.start_orientation : request.orientation)
+    || (guided && guides.start?.orientation !== (turn ? request.start_orientation : request.orientation))
     || (turn && (guides.end?.orientation !== request.orientation || guides.start.sha256 === guides.end.sha256))
-    || !isObject(scope.source) || !validHash(guides.original_sha256) || guides.original_sha256 !== scope.source.sha256
+    || !isObject(scope.source) || !validHash(scope.source.sha256) || (guided && guides.original_sha256 !== scope.source.sha256)
     || !samePath(scope.source.path, path.join(runDir,"source.png"))
-    || sha256(regularBytes(scope.source.path, code, 20*1024*1024)) !== guides.original_sha256) throw failure(code);
+    || sha256(regularBytes(scope.source.path, code, 20*1024*1024)) !== scope.source.sha256) throw failure(code);
   let endBytes = null;
   for (const role of turn ? ["start","end"] : ["start"]) {
     const start = role === "start", prepared = start ? attempt.prepared : attempt.prepared_end;
@@ -226,8 +243,8 @@ function directionalSources(root, config, sourceBytes) {
     const location = path.join(attemptDir, start ? "prepared-source.png" : "prepared-end.png");
     if (!exactKeys(file, ["path","sha256"]) || !validHash(file.sha256) || !isObject(prepared)
       || file.path !== location || prepared.path !== location || prepared.sha256 !== file.sha256
-      || prepared.original_sha256 !== guides[role]?.sha256 || !validHash(prepared.original_sha256)
-      || sha256(regularBytes(path.join(runDir,`view-${role}.png`),code,20*1024*1024)) !== prepared.original_sha256) throw failure(code);
+      || prepared.original_sha256 !== (guided ? guides[role]?.sha256 : scope.source.sha256) || !validHash(prepared.original_sha256)
+      || (guided && sha256(regularBytes(path.join(runDir,`view-${role}.png`),code,20*1024*1024)) !== prepared.original_sha256)) throw failure(code);
     const bytes = start ? sourceBytes : regularBytes(file.path, code, 20*1024*1024);
     const size = pngMetadata(bytes);
     if (size.width !== 1024 || size.height !== 1024 || sha256(bytes) !== file.sha256) throw failure(code);
@@ -254,7 +271,7 @@ function loadContext(jobDir) {
   if (config?.schema_version === 6) return loadRegionalContext(root, configRecord);
   if ([4,5].includes(config?.schema_version)) return loadEndpointContext(root, configRecord);
   const rootKeys = ["schema_version", "model", "source", "input", "authorization", "max_cost_usd"];
-  if (config?.model === H3 && Object.hasOwn(config, "end_source")) rootKeys.push("end_source");
+  if (IMAGE_VIDEO_MODELS.has(config?.model) && Object.hasOwn(config, "end_source")) rootKeys.push("end_source");
   if (GUIDED_MODELS.has(config?.model)) rootKeys.push("driving_video");
   if (!exactKeys(config, rootKeys) || config.schema_version !== 3 || !MODELS.has(config.model)) throw failure("CONFIG_INVALID");
   if (!exactKeys(config.source, ["path", "sha256"]) || !validHash(config.source.sha256)) throw failure("CONFIG_INVALID");
@@ -894,11 +911,15 @@ function quotedAmount(context, effective, effectiveDecimal, units, publicUrl) {
   return {amountDecimal, estimate: exact ? exactNumericDecimal(amountDecimal) : money(effective * units)};
 }
 
+function inputDuration(context) {
+  return IMAGE_VIDEO_MODELS.has(context.config.model) ? context.config.input.duration : context.guideMetadata?.duration_seconds ?? null;
+}
+
 function reservedUnitsFor(context) {
-  return context.config.model === H3 ? context.config.input.duration + 1 : VIDEO_MODELS.has(context.config.model) ? Math.ceil(context.guideMetadata.duration_seconds) + 1 : context.config.input.num_images ?? 1;
+  return VIDEO_MODELS.has(context.config.model) ? Math.ceil(inputDuration(context)) + 1 : context.config.input.num_images ?? 1;
 }
 function planningBasis(context) {
-  return context.config.model === H3 ? "configured_duration+1_reserved_output_second" : VIDEO_MODELS.has(context.config.model) ? "ceil(input_video_duration_seconds)+1_reserved_output_second" : "configured_output_count";
+  return IMAGE_VIDEO_MODELS.has(context.config.model) ? "configured_duration+1_reserved_output_second" : VIDEO_MODELS.has(context.config.model) ? "ceil(input_video_duration_seconds)+1_reserved_output_second" : "configured_output_count";
 }
 
 function selectedPrice(raw, model) {
@@ -927,18 +948,26 @@ function selectedPrice(raw, model) {
   return { unitPrice: exactNumericDecimal(unitPriceDecimal), unitPriceDecimal, unit: selected.unit, apiMultiplierDecimal, fixedUnitRate };
 }
 
-function parsedApiPricing(bytes) {
+function parsedApiPricing(bytes, uniqueKeys = false) {
   try {
-    return JSON.parse(bytes.toString("utf8"), (key, value, context) => {
+    const decimalLexeme = (key, value, context) => {
       if (!["unit_price", "2K"].includes(key) || typeof value !== "number") return value;
       // JSON.parse otherwise rounds long numeric API lexemes before we can reserve them.
       if (typeof context?.source !== "string") throw failure("PRICE_NOT_VERIFIABLE");
       return context.source;
-    });
+    };
+    return uniqueKeys ? uniqueJsonDocument(bytes, decimalLexeme) : JSON.parse(bytes.toString("utf8"), decimalLexeme);
   } catch (error) {
     if (error?.code === "PRICE_NOT_VERIFIABLE") throw error;
     throw failure("PRICE_NOT_VERIFIABLE");
   }
+}
+
+function accountPrice(bytes, model, requireFlat = KLING_MODELS.has(model)) {
+  const raw = parsedApiPricing(bytes, requireFlat);
+  const selected = selectedPrice(raw, model);
+  if (requireFlat && (!selected.fixedUnitRate || typeof raw.prices[0].unit_price !== "string")) throw failure("PRICE_NOT_VERIFIABLE");
+  return selected;
 }
 
 function fsyncDirectory(directory) {
@@ -1432,17 +1461,13 @@ function schemaDecimalValue(lexeme) {
   return `${sign}${coefficient}e${power}`;
 }
 
-function regionalSchemaDocument(bytes) {
+function uniqueJsonDocument(bytes, reviver) {
   // JSON.parse owns grammar validation; this bounded walk only detects keys
   // it would otherwise discard. It never treats text inside strings as JSON.
   if (bytes.length > MAX_PRICING_BYTES) throw failure("PRICE_NOT_VERIFIABLE");
   try {
     const source = new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(bytes);
-    const document = JSON.parse(source,(_key,value,context)=>{
-      if (typeof value === "number" && (!Number.isFinite(value) || typeof context?.source !== "string"
-        || schemaDecimalValue(context.source) !== schemaDecimalValue(String(value)))) throw failure("PRICE_NOT_VERIFIABLE");
-      return value;
-    });
+    const document = JSON.parse(source, reviver);
     const scopes = [];
     for (let i=0;i<source.length;i++) {
       const token = source[i];
@@ -1462,6 +1487,14 @@ function regionalSchemaDocument(bytes) {
     }
     return document;
   } catch { throw failure("PRICE_NOT_VERIFIABLE"); }
+}
+
+function regionalSchemaDocument(bytes) {
+  return uniqueJsonDocument(bytes, (_key,value,context)=>{
+    if (typeof value === "number" && (!Number.isFinite(value) || typeof context?.source !== "string"
+      || schemaDecimalValue(context.source) !== schemaDecimalValue(String(value)))) throw failure("PRICE_NOT_VERIFIABLE");
+    return value;
+  });
 }
 
 export function validateRegionalPricingEvidence(model, apiBytes, publicBytesOrNull, schemaBytes) {
@@ -1551,30 +1584,48 @@ function regionalReceiptForExecute(context, now) {
   throw failure("PRICE_STALE");
 }
 
-async function pricing(context, fetchImpl, key, now) {
-  if (context.regional) return regionalPricing(context,fetchImpl,key,now);
-  if (context.endpoint) return endpointPricing(context, fetchImpl, key, now);
+async function fetchAccountPrice(model, fetchImpl, key, requireFlat = KLING_MODELS.has(model)) {
   if (typeof key !== "string" || key.trim() === "") throw failure("KEY_SETUP_REQUIRED", true);
   const requestUrl = new URL(API_PRICING_URL);
-  requestUrl.searchParams.set("endpoint_id", context.config.model);
-  const apiResponse = await fetchResponse(fetchImpl, requestUrl.toString(), {
+  requestUrl.searchParams.set("endpoint_id", model);
+  const url = requestUrl.toString();
+  const apiResponse = await fetchResponse(fetchImpl, url, {
     method: "GET", headers: { Authorization: `Key ${key}` },
   }, 15_000, "PRICE_FETCH_FAILED");
   if (!apiResponse.ok) throw failure("PRICE_FETCH_FAILED", true);
-  const apiBody = await jsonBody(apiResponse, MAX_PRICING_BYTES, "PRICE_FETCH_FAILED");
-  const selected = selectedPrice(parsedApiPricing(apiBody.bytes), context.config.model);
+  const apiBody = await jsonBody(apiResponse, MAX_PRICING_BYTES, "PRICE_FETCH_FAILED", requireFlat);
+  return {url, bytes:apiBody.bytes, selected:accountPrice(apiBody.bytes, model, requireFlat)};
+}
+
+async function videoRates(fetchImpl, key) {
+  const models = [CLEANUP, ...KLING_MODELS];
+  const results = await Promise.allSettled(models.map(model => fetchAccountPrice(model, fetchImpl, key, true)));
+  // The cleanup shares the same task budget as the video.
+  if (results[0].status === "rejected") throw results[0].reason;
+  const rates = {};
+  results.forEach((result, index) => {
+    if (result.status === "fulfilled") rates[models[index]] = result.value.selected.unitPriceDecimal;
+  });
+  return output({state:"PRICED", rates, retry_safe:true});
+}
+
+async function pricing(context, fetchImpl, key, now) {
+  if (context.regional) return regionalPricing(context,fetchImpl,key,now);
+  if (context.endpoint) return endpointPricing(context, fetchImpl, key, now);
+  const api = await fetchAccountPrice(context.config.model, fetchImpl, key);
+  const {selected} = api;
   const retrievedAt = now();
   if (!Number.isFinite(retrievedAt)) throw failure("CLOCK_INVALID");
   const receiptId = randomUUID();
   const apiArchiveFile = `${receiptId}.api.body`;
   const publicArchiveFile = `${receiptId}.public.body`;
   const sources = [{
-    source_url: requestUrl.toString(), retrieved_at: new Date(retrievedAt).toISOString(), body_sha256: sha256(apiBody.bytes), archive_file: apiArchiveFile,
+    source_url: api.url, retrieved_at: new Date(retrievedAt).toISOString(), body_sha256: sha256(api.bytes), archive_file: apiArchiveFile,
     selected: { endpoint_id: context.config.model, currency: "USD", unit: selected.unit, unit_price_usd: selected.unitPrice },
   }];
   let publicBody = null;
   let multiplier = null;
-  let effective = money(selected.unitPrice);
+  let effective = KLING_MODELS.has(context.config.model) ? selected.unitPrice : money(selected.unitPrice);
   let effectiveDecimal = selected.unitPriceDecimal;
   if ([NANO, H3].includes(context.config.model)) {
     const price = await fetchPublicPrice(context.config.model, selected, retrievedAt, fetchImpl);
@@ -1609,7 +1660,7 @@ async function pricing(context, fetchImpl, key, now) {
     estimated_cost_usd: estimate,
     ...(context.managed ? { estimated_cost_usd_decimal: amountDecimal } : {}),
     planning_basis: planningBasis(context),
-    input_duration_seconds: context.config.model === H3 ? context.config.input.duration : context.guideMetadata?.duration_seconds ?? null,
+    input_duration_seconds: inputDuration(context),
     reserved_units: reservedUnits,
     driving_video_sha256: context.config.driving_video?.sha256 ?? null,
     sources,
@@ -1617,7 +1668,7 @@ async function pricing(context, fetchImpl, key, now) {
   const bytes = canonicalBytes(receipt);
   verifyDirectionalFiles(context);
   const directory = receiptDirectory(context.root, context.planning);
-  writeNewDurable(path.join(directory, apiArchiveFile), apiBody.bytes);
+  writeNewDurable(path.join(directory, apiArchiveFile), api.bytes);
   if (publicBody !== null) writeNewDurable(path.join(directory, publicArchiveFile), publicBody);
   const name = `${String(retrievedAt).padStart(16, "0")}-${receipt.receipt_id}.receipt.json`;
   const receiptPath = path.join(directory, name);
@@ -1710,7 +1761,7 @@ function receiptForExecute(context, now) {
       || receipt.currency !== "USD" || !expectedApiUnits.has(receipt.api_unit)
       || receipt.resolution_multiplier !== (context.config.model === NANO ? 1.5 : null)
       || receipt.reserved_units !== expectedUnits
-      || receipt.input_duration_seconds !== (context.config.model === H3 ? context.config.input.duration : context.guideMetadata?.duration_seconds ?? null)
+      || receipt.input_duration_seconds !== inputDuration(context)
       || receipt.driving_video_sha256 !== (context.config.driving_video?.sha256 ?? null)
       || receipt.planning_basis !== planningBasis(context)
       || !Array.isArray(receipt.sources) || receipt.sources.length !== ([NANO, H3].includes(context.config.model) ? 2 : 1)) throw failure("PRICE_RECEIPT_INVALID");
@@ -1723,14 +1774,12 @@ function receiptForExecute(context, now) {
       || path.basename(apiSource.archive_file) !== apiSource.archive_file) throw failure("PRICE_RECEIPT_INVALID");
     const apiArchive = regularBytes(path.join(dir, apiSource.archive_file), "PRICE_RECEIPT_INVALID", MAX_PRICING_BYTES);
     if (sha256(apiArchive) !== apiSource.body_sha256) throw failure("PRICE_RECEIPT_INVALID");
-    let archivedApi;
-    try { archivedApi = parsedApiPricing(apiArchive); } catch { throw failure("PRICE_RECEIPT_INVALID"); }
     let reparsed;
-    try { reparsed = selectedPrice(archivedApi, context.config.model); } catch { throw failure("PRICE_RECEIPT_INVALID"); }
+    try { reparsed = accountPrice(apiArchive, context.config.model); } catch { throw failure("PRICE_RECEIPT_INVALID"); }
     if (apiSource.selected.endpoint_id !== context.config.model || apiSource.selected.currency !== "USD"
       || apiSource.selected.unit !== reparsed.unit || apiSource.selected.unit_price_usd !== reparsed.unitPrice
       || receipt.api_unit !== reparsed.unit || !expectedApiUnits.has(reparsed.unit)) throw failure("PRICE_RECEIPT_INVALID");
-    let expectedEffective = money(reparsed.unitPrice);
+    let expectedEffective = KLING_MODELS.has(context.config.model) ? reparsed.unitPrice : money(reparsed.unitPrice);
     let effectiveDecimal = reparsed.unitPriceDecimal;
     if ([NANO, H3].includes(context.config.model)) {
       const source = receipt.sources[1];
@@ -1803,10 +1852,14 @@ function submissionInput(context) {
   const imageData = `data:image/png;base64,${context.sourceBytes.toString("base64")}`;
   if (context.config.model === NANO) return { ...context.config.input, image_urls: [imageData] };
   if (context.config.model === CLEANUP) return { ...context.config.input, image_url: imageData };
-  if (context.config.model === H3) {
+  if (IMAGE_VIDEO_MODELS.has(context.config.model)) {
     const {end_image_same_as_start, ...input} = context.config.input;
-    if (context.directional?.endBytes) return {...input, image_url:imageData, end_image_url:`data:image/png;base64,${context.directional.endBytes.toString("base64")}`};
-    return {...input, image_url:imageData, ...(end_image_same_as_start ? {end_image_url:imageData} : {})};
+    const model = context.config.model;
+    const first = model === H3 ? "image_url" : "start_image_url";
+    const duration = model === H3 || model === KLING_V4 ? input.duration : String(input.duration);
+    const end = context.directional?.endBytes;
+    const last = end ? `data:image/png;base64,${end.toString("base64")}` : end_image_same_as_start ? imageData : null;
+    return {...input, duration, [first]:imageData, ...(last ? {end_image_url:last} : {})};
   }
   const videoData = `data:video/mp4;base64,${context.guideBytes.toString("base64")}`;
   return { ...context.config.input, image_url: imageData, video_url: videoData };
@@ -2596,8 +2649,12 @@ async function execute(context, fetchImpl, key, now, taskBridge) {
 
 export async function runCommand(command, jobDir, { fetchImpl = fetch, now = () => Date.now(), key = process.env.FAL_KEY, taskBridge = fixedTaskBridge } = {}) {
   try {
-    if (!["pricing", "pricing-plan", "execute"].includes(command)) throw failure("INVALID_COMMAND");
+    if (!["video-rates", "pricing", "pricing-plan", "execute"].includes(command)) throw failure("INVALID_COMMAND");
     if (typeof fetchImpl !== "function" || typeof now !== "function" || typeof taskBridge !== "function") throw failure("INVALID_ARGUMENTS");
+    if (command === "video-rates") {
+      if (jobDir !== undefined) throw failure("INVALID_ARGUMENTS");
+      return await videoRates(fetchImpl, key);
+    }
     const context = command === "pricing-plan" ? loadCleanupPlan(jobDir) : loadContext(jobDir);
     return command !== "execute" ? await pricing(context, fetchImpl, key, now) : await execute(context, fetchImpl, key, now, taskBridge);
   } catch (error) {
@@ -2625,7 +2682,9 @@ function userEnvironmentKey() {
 }
 
 async function main(argv) {
-  if (argv.length !== 3 || !new Set(["pricing", "pricing-plan", "execute"]).has(argv[0]) || argv[1] !== "--job-dir" || typeof argv[2] !== "string" || argv[2] === "") {
+  const valid = argv[0] === "video-rates" ? argv.length === 1 : argv.length === 3
+    && ["pricing", "pricing-plan", "execute"].includes(argv[0]) && argv[1] === "--job-dir" && typeof argv[2] === "string" && argv[2] !== "";
+  if (!valid) {
     process.stdout.write(`${JSON.stringify(output({ state: "BLOCKED", block_reason: "INVALID_ARGUMENTS" }))}\n`);
     return 2;
   }

@@ -13,23 +13,31 @@ Resolve the request from the current conversation in this shape:
 3. Ask one compact question containing only the missing action and/or orientation. Do not ask for fields that have defaults.
 4. Once source, action and orientation are known, explain the effective defaults briefly and proceed under the existing task authorization. Resolve the shared ledger using [task-budget-and-corrections.md](task-budget-and-corrections.md); this is agent bookkeeping. If no verified v3 manifest exists, the first facade command is `generate` with that actual task context.
 
-The request planner defaults to 8 frames, 100 ms for walks, runs and turns, and 150 ms for attacks. Forward the planned timing to generation, including any user override. The legacy direct generation fields keep a 100 ms default for lateral attacks when timing is omitted. Frames use the source dimensions as the canvas, with pixel-art handling and horizontal sheet delivery. Loop is enabled automatically for walk, run, idle and fly; it is disabled for other actions. The normal operational limit is at most 2 generation attempts and a conservative estimated-cost cap of USD 0.50. Explicit supported overrides win.
+Defaults are 8 frames, 100 ms per frame, the source image dimensions as each frame's canvas, pixel-art handling and a horizontal sprite-sheet delivery. Walk, run, idle and fly loop by default. Other actions play once. A new task has US$2 in total unless another cap was authorized. The usual generation limit is two attempts, subject to the remaining balance.
 
-The normal supported ranges are 2–16 frames, 20–1000 ms in 10 ms increments, 16–4096 pixels per canvas dimension, and at most 64 million output pixels. A lower or higher explicit cap replaces USD 0.50. Apply the known authorization to the shared task and the new run's `--max-cost-usd`; do not accidentally leave a smaller default local cap and ask for permission already given. If the complete live reservation cannot fit, preserve the actual refusal and remaining exposure. Do not edit an immutable cap or start a replacement task/run to reset it. A genuine budget increase requires new explicit human authorization verified by the caller for this same task and exact total/delta. Use the supported Python API `sprite_task_ledger.increase_budget(task_manifest, authorization)` under [Increasing the same task's budget](task-budget-and-corrections.md#increasing-the-same-tasks-budget); an ID, hash or evidence reference alone does not prove consent. Preserve the initial manifest/seal, task reference, history, reservations, attempts and reviews; never reset the budget. `inspect_task()['cap_usd']` is the effective task cap, while `inspect_task()['authorization']['cap_usd']` remains the original. A task increase does not raise an existing run's sealed local `max_cost_usd`; only a genuinely new authorized scope can use a higher local limit within the effective task cap and the existing strategy rules.
+The normal supported ranges are 2–16 frames, 20–1000 ms in 10 ms increments, 16–4096 pixels per canvas dimension, and at most 64 million output pixels. The facade takes the effective cap from the shared ledger. Apply an explicitly requested lower run limit with `--max-cost-usd`. An existing run retains its sealed local limit. If the full reservation exceeds the available amount, retain the reported refusal and earlier exposure. A higher total for an existing task requires explicit authorization for that task and amount. [Increasing the same task's budget](task-budget-and-corrections.md#increasing-the-same-tasks-budget)
 
 Do not request a guide, run ID, request JSON, runtime path, provider/backend selection, frame count, timing, canvas, loop choice, or budget when the corresponding value is already known or has a documented default. A request to perform the operation is its authorization within the stated/default cap. Price refresh, known-ID resume and an in-scope bounded revision do not create another approval gate.
 
-## Automatic route
+## Model selection for new motion
 
-With `--strategy auto`:
+For a new animation, omitting `--strategy` selects `continuity`. The facade reads current account prices and selects the first preset whose five seconds of video, one extra reserved second and one possible cleanup fit both the remaining task balance and the run cap. The order is Kling 4 at 720p SDR, Kling 3 Pro with audio off, then Kling 2.6 Pro with audio off. Before submission the facade quotes and reserves the exact job again. Model selection is automatic. Record the model used and judge the actual frames before making a quality comparison. [Kling 4](https://fal.ai/models/kling/v4/image-to-video/llms.txt) · [Kling 3 Pro](https://fal.ai/models/fal-ai/kling-video/v3/pro/image-to-video/llms.txt) · [Kling 2.6 Pro](https://fal.ai/models/fal-ai/kling-video/v2.6/pro/image-to-video/llms.txt)
 
-- `walk` toward `left` or `right` uses `minimax/h3-max/image-to-video`. For new biped and quadruped videos the agent reviews the raw movement and chosen phases before a conditional `fal-ai/ideogram/remove-background` cleanup.
-- Front, back and three-quarter walks and attacks use video with a reviewed guide. Walking turns use video with compatible start and end poses. The [directional workflow](directional-views.md) defines the guide and review contract.
-- Automatic lateral runs and attacks use `fal-ai/nano-banana-2/edit`. Opaque output is reviewed before a conditional cleanup. A candidate lateral video comparison can select the video strategy explicitly.
+A request for a particular model can pin `--strategy continuity --video-model` with `kling-4`, `kling-3-pro`, `kling-2.6-pro` or `h3`. Use `--strategy auto` explicitly to retain the prior routing. It selects H3 for lateral walks and for walks, attacks and turns conditioned on reviewed views. The other combinations use a Nano Banana 2 Edit sheet. Explicit `--strategy video` without a model keeps H3. Single-pose guides use Nano. Reopen a historical manifest using its stored strategy. An explicit native or local-only request follows its corresponding native workflow.
 
-This routing is implemented and tested. It does not establish universal semantic or visual quality for every action and orientation. Do not promise a particular gait, identity score, provider result, or cleanup quality before inspecting actual artifacts.
+Generate the movement as one clip from the same reviewed reference. For a turn, provide its reviewed starting and ending views. For a loop, anchor the closing pose to the start. For an open action, allow its intended final pose. Select all output frames from that clip, keeping the original PNG for scale and appearance checks.
 
-Natural descriptions retain their modifiers. For example, `correr de manera salvaje` uses the run loop, while `ataque descendente con espada` uses one strike. Create the shared task target with the canonical action. The request saves the original words for prompting. For an authorized candidate trial select `--strategy video` for any of the three lateral actions and pass `--subject-file` with the agent's observations. Production auto routing changes by action after its paired pilot qualifies. The same observations can improve an explicit sheet prompt. See [lateral action review](lateral-action-review.md).
+Use the source observations appropriate to the subject's anatomy. For a moth flying left, the agent can save the following observations from a matching PNG as the JSON passed to `--subject-file`. Replace them with the features actually visible in the supplied source.
+
+```json
+{
+  "anatomy": "other",
+  "description": "Four marked wings join the thorax behind two pale antennae. The lower eyespot remains visible as the near forewing rises.",
+  "scale_anchors": ["width of the head between the eyes", "distance between the forewing roots"]
+}
+```
+
+Keep the full action wording when preparing the shared target and clip. For example, `correr de manera salvaje` requests a run loop and `ataque descendente con espada` requests one descending strike. Use the specific contact and equipment checks for supported lateral actions. [Lateral action review](lateral-action-review.md)
 
 All new v3 scopes preserve the cells' shared origin and one common scale (`grounded=false`) and seal `alignment_policy=body_x_preserve_y_v1`. This retains body motion and foot heights before the separate body-X alignment. Follow [body-alignment.md](body-alignment.md) to annotate the body, create an X-only derivative and verify it before PASS/export. Weapons and tails must not determine the center. Existing manifests and resumes retain their stored request; old normalization cannot regain erased bounce. Provider anatomy/camera/gait defects still require visual rejection or a justified correction.
 
@@ -40,7 +48,7 @@ Run the facade with Python 3.12-compatible `Pillow`; use Node 22 or newer for it
 Use Python with `-B` and set `PYTHONDONTWRITEBYTECODE=1`. Run the examples from the skill root. Set the variables from the source, the managed task and the manifest returned by the command.
 
 ```powershell
-& $pythonExe -B scripts/generic_sprite_workflow.py generate --source $sourcePath --action 'caminar' --orientation 'izquierda' --task-manifest $taskManifest --target-id $targetId
+& $pythonExe -B scripts/generic_sprite_workflow.py generate --source $sourcePath --action fly --orientation left --subject-file $subjectFile --task-manifest $taskManifest --target-id $targetId
 & $pythonExe -B scripts/generic_sprite_workflow.py resume --run-manifest $runManifest --poll-seconds 45
 & $pythonExe -B scripts/generic_sprite_workflow.py inspect --run-manifest $runManifest
 & $pythonExe -B scripts/generic_sprite_workflow.py revise --run-manifest $runManifest --feedback 'La pierna cercana debe avanzar en el contacto opuesto.' --correction-file $correctionFile --poll-seconds 45
@@ -48,9 +56,9 @@ Use Python with `-B` and set `PYTHONDONTWRITEBYTECODE=1`. Run the examples from 
 
 The public commands are `generate`, `resume`, `inspect`, `revise`, `select-frames`, `review-raw`, `review` and `export`. `inspect` is read-only. New public generation requires `--task-manifest`. Supply `--target-id` when the task contains multiple compatible targets. Use the command's `--help` for timing, canvas, strategy, budget and cycle overrides. See [lateral action review](lateral-action-review.md) for `--subject-file` and phase selection. Managed revision uses the structured correction in the shared-budget reference. Legacy feedback-only revisions retain their original contract.
 
-Do not pass the secret as an argument: there is no key flag. The facade looks for `FAL_KEY` in the current Process environment, then in the Windows User environment. Do not treat prior knowledge that the key is absent as proof that a run exists. When source, action, orientation and shared task context are resolved and no verified run manifest exists, call `generate` once; if both environments lack the key, the facade creates durable local run state and returns `KEY_SETUP_REQUIRED` with `FAL_KEY_MISSING` and its actual `run_manifest`, without exposing a value.
+The facade obtains `FAL_KEY` from the current Process environment, then from the Windows User environment. For a new target with its source observations ready, call `generate` using the shared task. If the key is missing during model selection, price discovery returns `KEY_SETUP_REQUIRED` with `FAL_KEY_MISSING` before a run is sealed. A run already sealed for a specific model can return the same state with a real `run_manifest`.
 
-Preserve a returned manifest path only after observing it in the facade result. Direct the user to Windows **Edit environment variables for your account**, create or update the User variable named `FAL_KEY`, and paste the value only into that protected value field. After setup, use `resume` only with that verified returned path. If setup is completed while no verified run manifest exists, the next command is the first `generate`. Never invent a path or use `resume` without a real manifest. Do not ask the user to paste, dictate, confirm, or store the secret in chat or config.
+Preserve a returned manifest path only after observing it in the facade result. Direct the user to Windows **Edit environment variables for your account** to create or update the User variable named `FAL_KEY` and paste the value only into that protected field. After setup, use `resume` with a verified returned path or repeat `generate` for the same target when price discovery stopped before a run existed.
 
 ## Durable states and next action
 
@@ -59,14 +67,14 @@ The facade returns `state`, `run_manifest`, `artifact_paths`, `delivery_allowed`
 | State | Agent action |
 |---|---|
 | `NEEDS_INPUT` | Ask only the listed missing source/action/orientation fields. No run or cost exists. |
-| `KEY_SETUP_REQUIRED` with a nonempty verified `run_manifest` | Preserve the returned path, give secure environment setup instructions, then `resume` that exact manifest. If no verified manifest exists, use the first `generate` after setup instead. |
+| `KEY_SETUP_REQUIRED` | After secure key setup, use `resume` with the returned manifest if present. If price discovery stopped before sealing it, repeat `generate` with the same task, target and inputs. |
 | `PENDING` with recorded ID | Use `resume` on the same manifest. For that pending job, continuation uses the recorded ID through GET and never resubmits that job. After download, the authorized workflow may still create its required cleanup or bounded technical attempt within the same cap. |
 | `SUBMISSION_STATUS_UNKNOWN` | Preserve manifest, marker and reservation. For a managed run, same-manifest resume may reconcile a late durable Node ID through the protected transport; it cannot submit anew. Without a recoverable ID it remains UNKNOWN. Never create a replacement or revise to bypass it; historical contracts stay unchanged. |
 | `TECHNICAL_REJECTED` with a cycle diagnosis | Inspect the retained raw evidence. Use `revise` only with concrete visual/cycle feedback and only within the existing cap and attempt count. |
 | `BLOCKED` / `COST_CAP_EXCEEDED` or `TASK_BUDGET_EXCEEDED` | Preserve the refusal and existing exposure. Resolve the actual missing context, corruption or budget issue; never assume every BLOCKED state is a price problem or create a new task/run to bypass it. |
 | `READY_FOR_VISUAL_REVIEW` | Artifacts exist for inspection, but delivery/export is blocked. Inspect all frames and record an agent review. Existing v3 runs without a review are also gated. |
 | `NEEDS_SOURCE_REVIEW` | Inspect the supplied PNG, then use the same generation parameters and task with the agent's subject file. This happens before pricing or creating a run. |
-| `RAW_REVIEW_REQUIRED` | For a video inspect the clip and selected grid. For an opaque primary sheet inspect the source PNG, the original sheet and its timed cell preview. Record the decision with `review-raw`. Only video supports local reselection with `select-frames`. |
+| `RAW_REVIEW_REQUIRED` | For continuity clips inspect the raw video, selected PNGs and every adjacent pair before cleanup. Record the observations with `review-raw`. A different selection from the same clip is available through `select-frames`. For an opaque sheet inspect its source PNG, original sheet and timed cell preview. [Reviewing adjacent frames](lateral-action-review.md#reviewing-adjacent-frames) |
 | `RAW_APPROVED` | Use `resume` on this manifest to continue the authorized cleanup and assembly. Final visual review and alignment still apply. |
 | `RAW_CLEANUP_NEEDED` | The background obscures a named observation. Use `resume` for the already authorized cleanup, then recheck the listed cells on the final decoded frames. |
 | `RAW_REJECTED` | Cleanup is released if unsubmitted. Use the exact recorded defect and a concrete correction within the shared limit. Repeating the same raw defect closes that strategy. |
@@ -78,6 +86,8 @@ For an HTTP rejection during submission, look for the numeric `submit_http_statu
 The revisable cycle diagnoses are `CYCLE_UNRELIABLE_ZERO_MOTION`, `CYCLE_UNRELIABLE_TOO_SHORT`, and `CYCLE_UNRELIABLE_FLAT_SCORES`. A bounded `revise` preserves the finished attempt and changes the prompt using explicit feedback. Pending work and unknown submissions are never revision candidates. Do not describe `BLOCKED`, runtime failure, or tamper detection as a visual correction opportunity.
 
 ## Reviewing an opaque sheet
+
+If background removal yields `CELL_CLIPPED` after an approved video, compare the cleaned alpha and RGB at the reported cell edge with the same coordinates in the sampled video. A partially transparent remnant of the gray background can reach the cell border and enlarge the camera projection bounds. Inspect both partitioning and source-scale projection before deciding on a repair. Record the affected cells and preserve the approved motion. A local matte correction requires the existing cleanup authorization and a check of all decoded frames, including preservation of opaque pixels.
 
 For a new managed sheet, assembly pauses before a cleanup request when the primary PNG lacks usable transparency. Open `raw_review.raw_path` at native resolution and play `raw_review.preview_path`. Cells are numbered from 1 in reading order. Compare the body landmarks with the source across every cell. Follow the supports, impact or other requested action, direction, framing and any attachments. Play the last-to-first transition for a loop. A painted checkerboard is part of the primary image.
 
@@ -95,7 +105,7 @@ Reopen the existing manifest when a primary is pending or its sheet is awaiting 
 
 ## Cost meaning
 
-For managed runs, use `task_budget` from the shared ledger, including held cleanup reservations. `spent_estimate_usd` remains a local compatibility estimate and must not be added again to the task total. Neither is an actual invoice, and the cap is not enforced by the provider's billing system. Prices, especially H3 video prices, are dynamic and resolution-dependent. The transport refreshes and reconciles its current evidence before a new submit. Do not hardcode a promotional rate, expiry date, or claim that two attempts will always fit the cap.
+For managed runs, use `task_budget` from the shared ledger, including held cleanup reservations. `spent_estimate_usd` is the run's share of that estimate. The task cap governs which jobs the facade can submit. For a new Kling clip the transport archives the current authenticated fal account price for the selected endpoint in USD per second. It verifies that price evidence again before submission. Actual charges require invoice evidence. The remaining balance determines whether another attempt can fit.
 
 ## Visual review and delivery
 

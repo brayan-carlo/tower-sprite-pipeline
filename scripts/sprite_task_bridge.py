@@ -17,12 +17,12 @@ from urllib.parse import urlencode
 
 import sprite_task_ledger as ledger
 from sheet_workflow_state import WorkflowError, encoded, scope_sha
+from sprite_video_models import CLEANUP, CONTINUITY, H3, KLING_4, KLING_MODELS, video_model
 
 MAX_INPUT_BYTES = 65536
 _HEX = re.compile(r'^[a-f0-9]{64}$')
 _UUID = re.compile(r'^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$')
-_MODELS = dict(sheet='fal-ai/nano-banana-2/edit', video='minimax/h3-max/image-to-video')
-_CLEANUP = 'fal-ai/ideogram/remove-background'
+_SHEET = 'fal-ai/nano-banana-2/edit'
 
 
 def _fail(code):
@@ -241,6 +241,20 @@ def _provenance(context):
     _png_size(source, deferred['source_limits']['max_bytes'])
 
 
+def _kling_input(model, inputs, loop):
+    options = ('resolution', 'hdr') if model == KLING_4 else ('generate_audio',)
+    _keys(inputs, ('prompt', 'duration', 'end_image_same_as_start') + options, code='TASK_SCOPE_MISMATCH')
+    if (not isinstance(inputs['prompt'], str) or not inputs['prompt'].strip()
+            or type(inputs['duration']) is not int or inputs['duration'] != 5
+            or type(loop) is not bool or inputs['end_image_same_as_start'] is not loop):
+        _fail('TASK_SCOPE_MISMATCH')
+    if model == KLING_4:
+        if inputs['resolution'] != '720p' or inputs['hdr'] is not False:
+            _fail('TASK_SCOPE_MISMATCH')
+    elif inputs['generate_audio'] is not False:
+        _fail('TASK_SCOPE_MISMATCH')
+
+
 def _context(message):
     job_dir = _path(message['job_dir'])
     role, attempt_dir = job_dir.name, job_dir.parent
@@ -345,16 +359,24 @@ def _context(message):
             _fail('TASK_PLAN_INVALID')
     route = request['route']
     strategy = state['strategies'][operation['strategy_sha256']]['effective_descriptor']
-    if route not in _MODELS:
+    if route not in ('video', 'sheet') or (route == 'sheet' and 'video_model' in request):
         _fail('TASK_SCOPE_MISMATCH')
+    model = video_model(request) if route == 'video' else _SHEET
     expected_strategy = (ledger.view_generation_descriptor(request, target['source_sha256']) if guided else
-                         dict(route=route, model=_MODELS[route], conditioning='single_source',
+                         dict(route=route, model=model, conditioning='single_source',
                               inputs=[dict(role='source', sha256=target['source_sha256'])]))
     if (strategy != ledger.generation_mechanism(expected_strategy)
             or ('guide_inputs' in ledger_attempt and ledger_attempt['guide_inputs'] != expected_strategy.get('guide_inputs'))
-            or config['model'] != (_MODELS[route] if role == 'primary' else _CLEANUP)
+            or config['model'] != (model if role == 'primary' else CLEANUP)
             or operation['kind'] != ('provider_animation' if role == 'primary' else 'alpha_edge_cleanup')):
         _fail('TASK_SCOPE_MISMATCH')
+    if model in KLING_MODELS:
+        if not policy:
+            _fail('RAW_REVIEW_POLICY_REQUIRED')
+        if request.get('continuity_policy') != CONTINUITY:
+            _fail('TASK_SCOPE_MISMATCH')
+        if role == 'primary':
+            _kling_input(model, config['input'], request['loop'])
     single_pose = request['action'] == 'view_guide' and request.get('guide_generation') == 'single_pose_v1'
     if role == 'primary' and route == 'sheet' and config['input'].get('aspect_ratio') != ('1:1' if single_pose else '16:9'):
         _fail('TASK_SCOPE_MISMATCH')
@@ -421,7 +443,7 @@ def _receipt(context, message):
               'input_duration_seconds', 'reserved_units', 'driving_video_sha256', 'sources')
     _keys(receipt, fields, ('estimated_cost_usd_decimal',), 'PRICE_RECEIPT_INVALID')
     model = context['config']['model']
-    video, nano = model == _MODELS['video'], model == _MODELS['sheet']
+    video, nano = model == H3 or model in KLING_MODELS, model == _SHEET
     units, basis = (6, 'configured_duration+1_reserved_output_second') if video else (1, 'configured_output_count')
     if (type(receipt['schema_version']) is not int or receipt['schema_version'] != 3
             or receipt['config_sha256'] != message['config_sha256'] or receipt['model'] != model
@@ -443,7 +465,7 @@ def _receipt(context, message):
     except (ValueError, TypeError, AttributeError):
         _fail('PRICE_RECEIPT_INVALID')
     sources = receipt['sources']
-    if not isinstance(sources, list) or len(sources) != (2 if nano or video else 1):
+    if not isinstance(sources, list) or len(sources) != (2 if nano or model == H3 else 1):
         _fail('PRICE_RECEIPT_INVALID')
     for number, source in enumerate(sources):
         _keys(source, ('source_url', 'retrieved_at', 'body_sha256', 'archive_file', 'selected'), code='PRICE_RECEIPT_INVALID')
@@ -469,6 +491,9 @@ def _receipt(context, message):
                     or _decimal(chosen[0].get('unit_price')) != _decimal(receipt['base_unit_price_usd'])
                     or _decimal(selected['unit_price_usd']) != _decimal(receipt['base_unit_price_usd'])):
                 _fail('PRICE_RECEIPT_INVALID')
+            if model in KLING_MODELS:
+                from generic_sprite_workflow import _verify_markdown_account_price
+                _verify_markdown_account_price(api, model)
         else:
             selected = source['selected']
             canonical = 'https://fal.ai/models/' + model
@@ -500,7 +525,7 @@ def _receipt(context, message):
     with localcontext() as decimal_context:
         decimal_context.prec = 512
         effective = _decimal(receipt['effective_unit_price_usd'])
-        if not video and effective != _decimal(receipt['base_unit_price_usd']) * (Decimal('1.5') if nano else Decimal(1)):
+        if model != H3 and effective != _decimal(receipt['base_unit_price_usd']) * (Decimal('1.5') if nano else Decimal(1)):
             _fail('PRICE_RECEIPT_INVALID')
         estimate = _decimal(receipt['estimated_cost_usd'])
         if estimate != effective * units or estimate != _decimal(message['amount_usd']):

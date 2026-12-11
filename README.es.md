@@ -1,6 +1,6 @@
 # Tower Sprite Pipeline
 
-Convierte un PNG de personaje en una hoja de sprites animados o una imagen de mapa en un GIF en bucle con capas editables. Puedes elegir hacia dónde van el viento y el agua, y qué objetos tapan al personaje. Para los sprites, la skill controla el presupuesto de FAL y guía la revisión cuadro a cuadro. Puedes reconstruir los ejemplos en local.
+Convierte un PNG de personaje en una hoja de sprites animados, un mapa en un GIF con capas editables o una torreta en un prefab animado para Unity. Puedes dirigir el viento y el agua, apuntar en ocho direcciones y conservar las piezas detrás de sus soportes. Para los sprites, la skill controla el presupuesto de FAL y guía la revisión cuadro a cuadro. Puedes reconstruir los ejemplos en local.
 
 [English](README.md) · [Frases para copiar](#frases-para-copiar-en-codex) · [Instalación](docs/INSTALL.md) · [Ejemplos](examples/README.md) · [Cobertura](docs/STATUS.md) · [Roadmap](ROADMAP.md) · [Contribuciones](CONTRIBUTING.md)
 
@@ -101,6 +101,22 @@ Entregá ambiente.gif, ambiente-con-vida.gif y las capas para activar la polilla
 
 Para contribuir con código o probar la instalación, elige una tarea que puedas reproducir sin FAL. [Tareas abiertas](https://github.com/brayan-carlo/tower-sprite-pipeline/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22help%20wanted%22) · [Cómo enviar un cambio](CONTRIBUTING.md)
 
+## Animar una torreta y llevarla a Unity
+
+Adjunta la imagen de una torreta y prueba este pedido:
+
+```text
+Usá $tower-sprite-pipeline para darle vida a esta torreta.
+Animá el fuego, el estandarte y el líquido. Que las dos telas respondan a la misma brisa.
+Hacé que el mecanismo siga al enemigo en ocho direcciones, dispare y recargue.
+Entregá capas PNG editables, GIF de reposo y combate, y un paquete Unity con un prefab
+y una escena donde el enemigo la rodee a escala del mapa.
+```
+
+La skill separa los apoyos fijos, las piezas articuladas, los elementos que pasan por delante y la munición. Cada mecanismo tiene su propia acción. El ambiente mantiene su reloj durante el giro y la recarga; una borla unida al cabezal puede tener una pista por dirección. Las caras ocultas requieren una reconstrucción artística cuando la fuente muestra un solo ángulo.
+
+El exportador genera prefabs nativos, definiciones de sprites, proyectiles independientes y una escena de mapa. Comprobar el archivo y el código C# es distinto de observar la escena en Unity Play; esa última comprobación sigue pendiente en el piloto de desarrollo actual. [Preparar y revisar el arte](references/animated-turrets.md) · [Importar y probar en Unity](references/unity-turrets.md)
+
 ## Animar un mapa de juego
 
 Empieza con un PNG o JPEG, o pide un mapa nuevo indicando el estilo. Puedes marcar por dónde corre un río, elegir la dirección del viento y decidir qué objetos tapan a los personajes al pasar. Los encuentros de fauna tienen su propio reloj. La entrega incluye un GIF en bucle, capas transparentes y un manifiesto con sus posiciones, tiempos y profundidad.
@@ -160,3 +176,5 @@ En la consola, usa ambos parámetros numéricos para indicar otra cantidad o cad
 3. Reproducir el GIF a tamaño de juego. En un ciclo, revisar el paso del último cuadro al primero. En un ataque, distinguir la preparación, un solo impacto y la recuperación. Al corregir la apariencia, se conserva el movimiento aprobado fuera de la zona retocada.
 
 La generación de movimiento en FAL requiere una cotización vigente y un presupuesto autorizado. [Instalación y clave](docs/INSTALL.md) · [Revisión del movimiento](references/lateral-action-review.md) · [Pruebas locales](docs/VALIDATION.md)
+
+Cada tarea nueva administrada tiene un límite compartido predeterminado de US$2. La ruta automática selecciona un video de cinco segundos condicionado por la imagen, según la preferencia de modelos configurada y los precios vigentes de la cuenta. Antes de limpiar, se revisa cada par de cuadros consecutivos; en los ciclos también se revisa la unión final. Los trabajos existentes conservan su contrato. [Selección de modelo y continuidad](references/generic-sprite-sheet-workflow.md#model-selection-for-new-motion)

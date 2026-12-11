@@ -1,5 +1,34 @@
 # Publication validation
 
+## 11 December 2026 update
+
+This update adds turret articulation, eight-direction tracking, directional ambient tracks, native Unity export and managed video continuity checks. Publication checks run from an isolated checkout on Windows, with provider calls replaced by test transports and outbound network guards. No paid generation is part of publication verification.
+
+The runtime uses Python 3.12.16, Pillow 13.0.0, NumPy 2.3.5, Node.js 24.24.0 and FFmpeg 7.1. The legacy SDK remains pinned to `@fal-ai/client` 1.10.1 through the lockfile. Python dependency ranges match the installed skill: Pillow >=10.4 and NumPy >=1.26.4. The four public gallery examples also rebuild in a separate environment with Pillow 12.3.0. These checks do not cover every version admitted by those ranges.
+
+Python test modules are run serially in separate processes to keep memory bounded. Each module is selected through `python -B -m unittest discover -v -s scripts -p <test_module.py>`. Both Node transport modules use `node --test --test-concurrency=1`. PyYAML, the official Unity 2022.3.62f2 YAML tool and UnityEngine reference, and the Windows CLR compiler enable the optional Unity checks in this environment.
+
+| Publication check | Result |
+| --- | --- |
+| Complete Python discovery, 72 modules | 1551 tests: 1545 passed, 6 skipped, zero failures or errors |
+| Node transport suites, 2 modules | 169 tests: 169 passed, 0 skipped, zero failures |
+| Public gallery rebuild | Four examples passed with their native dimensions, eight poses each, original cadence and playback mode. |
+| Packaging and documentation | Skill frontmatter, Python/JavaScript syntax, relative documentation targets, staged-file review and Git whitespace checks passed. |
+
+Skipped Python cases by module: `test_endpoint_cycle_contract` (1), `test_hybrid_piece_reconstruction` (1), `test_native_exports` (2), `test_sheet_review` (2). Historical November figures remain in their own sections.
+
+The initial copy exposed two missing-private-art errors in `test_sheet_review`. Restoring the existing public fixture override and optional guards resolved them; the complete 17-case module was rerun. The recorded-response opt-in test and optional FFmpeg handling were also retained from the public baseline. No assertion was relaxed and no private art was added. The two wolf-artwork cases additionally passed with their original image supplied through the environment override; they remain optional in a clean public checkout.
+
+### Acceptance boundaries
+
+Unity serialization, archive integrity and C# checks do not establish an observed Editor Play pass. Import the generated package into a separate 2D project, open its demo scene, run **Tools → Tower Sprite Pipeline → Verificar demo de torretas**, and inspect aiming, release, reload, depth and ambient tracks at game scale. This remains the next engine acceptance step.
+
+Archived provider schemas, recorded receipts and private artwork are optional inputs to older tests. Their absence is reported as skips. The original 512 × 832 ogre master is not distributed: the local 10 December development QA still found the left-contact upper-arm joint beyond its configured reconstruction radius. That artistic case remains unresolved; a skipped public fixture does not count as its approval.
+
+The public media already in the repository is preserved. New local turret deliveries and run histories are separate from this code update. The public skill retains the existing installation layout at the repository root.
+
+## Earlier publication
+
 The 30 November 2026 publication was exercised on Windows. The gallery and planner run locally. No FAL request or recharge was made for these checks.
 
 ## Animated map checks on Windows
@@ -28,7 +57,7 @@ The 56 smoke tests overlap the 749 selected tests. The Node suites use simulated
 
 ## Reproduce the gallery and smoke tests
 
-Use Python 3.12 and the pinned Pillow version from [INSTALL.md](INSTALL.md). The following commands assume a shell at the repository root with that environment active. In PowerShell set the module path first.
+The November smoke run used Python 3.12 and Pillow 12.3.0. The following commands assume a shell at the repository root with that environment active. In PowerShell set the module path first.
 
 ```powershell
 $env:PYTHONPATH = (Resolve-Path scripts).Path

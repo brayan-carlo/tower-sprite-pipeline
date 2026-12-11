@@ -66,14 +66,19 @@ import path from 'node:path';
 const {runCommand}=await import(process.argv[1]);
 const [command,job,fixture]=process.argv.slice(2);
 const scene=JSON.parse(fs.readFileSync(fixture));
-const cfg=command==='pricing-plan'?JSON.parse(fs.readFileSync(path.join(job,'plan.json'))):JSON.parse(fs.readFileSync(path.join(job,'config.json')));
+const cfg=command==='video-rates'?{}:JSON.parse(fs.readFileSync(path.join(job,command==='pricing-plan'?'plan.json':'config.json')));
 const model=cfg.model;
 const response=x=>new Response(JSON.stringify(x),{status:200});
 globalThis.fetch=()=>{throw Error('unmocked network forbidden');};
 const fetchImpl=async(url,init)=>{
  url=String(url);const method=init.method;
  fs.appendFileSync(scene.log,JSON.stringify({command,job,model,method,url})+'\n');
- if(url.startsWith('https://api.fal.ai/v1/models/pricing?'))return response({prices:[{endpoint_id:model,currency:'USD',unit:model.startsWith('minimax')?'seconds':'image',unit_price:model.includes('ideogram')?scene.cleanup_price:'0.08'}]});
+ if(url.startsWith('https://api.fal.ai/v1/models/pricing?')){
+  const queried=new URL(url).searchParams.get('endpoint_id');
+  const isVideo=queried.startsWith('minimax')||queried.includes('kling');
+  return response({prices:[{endpoint_id:queried,currency:'USD',unit:isVideo?'seconds':'image',
+   unit_price:scene.kling_rates?.[queried]??(queried.includes('ideogram')?scene.cleanup_price:'0.08')}]});
+ }
  if(url==='https://fal.ai/models/fal-ai/nano-banana-2/edit')return new Response('<html><head><link rel="canonical" href="'+url+'"></head><body><p>Your request will cost $0.08 per image. 2K and 4K outputs will be charged at 1.5 times and 2 times the standard rate, respectively.</p></body></html>');
  if(url==='https://fal.ai/models/minimax/h3-max/image-to-video')return new Response('<html><head><link rel="canonical" href="'+url+'"></head><body><p>Video costs $0.08 per second at 480p, $0.10 per second at 768p</p></body></html>');
  const id='req-'+path.basename(path.dirname(path.dirname(job)))+'-'+path.basename(path.dirname(job))+'-'+path.basename(job);
@@ -83,15 +88,16 @@ const fetchImpl=async(url,init)=>{
  }
  if(method==='GET'&&url.startsWith('https://queue.fal.run/')){
   if(url.includes('/status'))return response({status:scene.pending?'IN_QUEUE':'COMPLETED'});
-  const media='https://fal.media/files/'+(model.includes('ideogram')?'clean':model.startsWith('minimax')?'video':'primary');
-  return response(model.startsWith('minimax')?{video:{url:media}}:model.includes('ideogram')?{image:{url:media}}:{images:[{url:media}]});
+  const video=model.startsWith('minimax')||model.includes('kling');
+  const media='https://fal.media/files/'+(model.includes('ideogram')?'clean':video?'video':'primary');
+  return response(video?{video:{url:media}}:model.includes('ideogram')?{image:{url:media}}:{images:[{url:media}]});
  }
  if(url==='https://fal.media/files/primary')return new Response(fs.readFileSync(scene.primary));
  if(url==='https://fal.media/files/clean')return new Response(fs.readFileSync(scene.clean));
  if(url==='https://fal.media/files/video')return new Response(fs.readFileSync(scene.video));
  throw Error('unexpected offline URL');
 };
-const result=await runCommand(command,job,{key:scene.key?'synthetic-offline-key':'',fetchImpl});
+const result=await runCommand(command,command==='video-rates'?undefined:job,{key:scene.key?'synthetic-offline-key':'',fetchImpl});
 process.stdout.write(JSON.stringify(result));
 '''
 

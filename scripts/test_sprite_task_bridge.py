@@ -23,6 +23,8 @@ except ImportError:
     bridge = None
 
 _OMITTED = object()
+KLING_RATES = {'kling/v4/image-to-video': '.157', 'fal-ai/kling-video/v3/pro/image-to-video': '.14',
+               'fal-ai/kling-video/v2.6/pro/image-to-video': '.07'}
 
 
 def digest(value):
@@ -44,9 +46,11 @@ class BridgeTests(unittest.TestCase):
             fixed.assert_called_once_with(message,False)
 
     def build_fixture(self, route='sheet', *, sheet_policy=_OMITTED, attempt_policy=None,
-                      view_action=None, guide_generation=None, config_edit=None):
+                      view_action=None, guide_generation=None, config_edit=None, video_model=None,
+                      continuity_policy='adjacent_selected_v1'):
         self.assertIsNotNone(bridge, 'private managed bridge is missing')
         self.route = route
+        self.video_model = video_model or 'minimax/h3-max/image-to-video'
         self.config_edit = config_edit
         self.temp = tempfile.TemporaryDirectory(prefix='sprite-bridge-')
         self.addCleanup(self.temp.cleanup)
@@ -63,7 +67,8 @@ class BridgeTests(unittest.TestCase):
             requirements['start_orientation'] = 'left'
         if guide_generation:
             requirements['guide_generation'] = guide_generation
-        self.task = ledger.create_task(self.root / 'tasks', dict(task_id='human1', cap_usd='1',
+        cap = '2' if video_model else '1'
+        self.task = ledger.create_task(self.root / 'tasks', dict(task_id='human1', cap_usd=cap,
             budget_basis='fal_operational_reservations', allowed_operations=list(ledger.OPERATION_KINDS), evidence_ref='user:7'),
             [dict(target_id='wolf', source_sha256=self.original, action=action, orientation=orientation, requirements=requirements)])
         self.ref = dict(schema='sprite_task_ref_v1', task_id='human1', task_manifest=self.task['task_manifest'],
@@ -78,7 +83,13 @@ class BridgeTests(unittest.TestCase):
         self.scope = dict(run_id='run1', source=dict(path=str(self.source), sha256=self.original, original_path=str(self.source)),
                           request=dict(action=action, orientation=orientation, **requirements, route=route,
                                        loop=view_action not in ('walk_turn','attack'), pixel_art=True, task_ref=self.ref),
-                          authorization=dict(request_authorized=True, max_cost_usd=1.0, max_generation_attempts=2))
+                          authorization=dict(request_authorized=True, max_cost_usd=float(cap), max_generation_attempts=2))
+        if video_model:
+            self.scope['request']['video_model'] = video_model
+        if video_model in KLING_RATES and continuity_policy is not None:
+            self.scope['request']['continuity_policy'] = continuity_policy
+        if attempt_policy == 'continuous_motion_v1':
+            self.scope['request']['motion_profile'] = dict(schema=attempt_policy)
         if view_action:
             req = self.scope['request']
             req['motion_profile'] = {'schema': 'directional_action_v1'}
@@ -102,7 +113,7 @@ class BridgeTests(unittest.TestCase):
         ledger.bind_run(self.task['task_manifest'], dict(run_id='run1', target_id='wolf', scope_sha256=self.scope_hash,
                                                        manifest_path=str(self.manifest_path)))
         strategy = (ledger.view_generation_descriptor(self.scope['request'], self.original) if view_action else
-                    dict(route=route, model='fal-ai/nano-banana-2/edit' if route == 'sheet' else 'minimax/h3-max/image-to-video',
+                    dict(route=route, model='fal-ai/nano-banana-2/edit' if route == 'sheet' else self.video_model,
                          conditioning='single_source', inputs=[dict(role='source', sha256=self.original)]))
         self.strategy = ledger.begin_attempt(self.task['task_manifest'], 'run1', self.attempt_id, strategy, raw_review_policy=attempt_policy)
         self.manifest = dict(schema_version=3, mode='whole_sheet', **self.scope, authorization_scope_sha256=self.scope_hash,
@@ -129,7 +140,7 @@ class BridgeTests(unittest.TestCase):
         self.write(self.plan_dir / 'plan.json', self.plan)
         self.plan_sha = digest(encoded(self.plan))
         self.ops = [dict(operation_id=self.primary_id, kind='provider_animation', config_sha256=self.primary_node_sha,
-                         quote_sha256=self.primary_quote, amount_usd='.3'),
+                         quote_sha256=self.primary_quote, amount_usd=self.primary_receipt['value']['estimated_cost_usd_decimal']),
                     dict(operation_id=self.cleanup_id, kind='alpha_edge_cleanup', deferred_config=self.plan,
                          quote_sha256='b' * 64, amount_usd='.1')]
         ledger.reserve_plan(self.task['task_manifest'], 'run1', self.attempt_id, self.strategy, self.ops)
@@ -154,9 +165,16 @@ class BridgeTests(unittest.TestCase):
         if role == 'primary' and self.route == 'video':
             inputs = dict(prompt='continuous gait', duration=5, resolution='768P', prompt_expansion_mode='balanced',
                           enable_safety_checker=True, sync_mode=False, end_image_same_as_start=self.scope['request']['loop'])
-        config = dict(schema_version=3, model=('fal-ai/nano-banana-2/edit' if self.route == 'sheet' else 'minimax/h3-max/image-to-video') if role == 'primary' else 'fal-ai/ideogram/remove-background',
+            if self.video_model in KLING_RATES:
+                inputs = dict(prompt='continuous gait', duration=5, end_image_same_as_start=self.scope['request']['loop'])
+                if self.video_model == 'kling/v4/image-to-video':
+                    inputs.update(resolution='720p', hdr=False)
+                else:
+                    inputs['generate_audio'] = False
+        config = dict(schema_version=3, model=('fal-ai/nano-banana-2/edit' if self.route == 'sheet' else self.video_model) if role == 'primary' else 'fal-ai/ideogram/remove-background',
                       source=dict(path=str(source), sha256=digest(source.read_bytes())), input=inputs,
-                      authorization=dict(request_authorized=True, scope_sha256=self.scope_hash, task_context=context), max_cost_usd=1.0)
+                      authorization=dict(request_authorized=True, scope_sha256=self.scope_hash, task_context=context),
+                      max_cost_usd=self.scope['authorization']['max_cost_usd'])
         if role == 'primary' and self.scope['request']['action'] == 'walk_turn':
             config['end_source'] = {k:self.manifest['attempts'][0]['prepared_end'][k] for k in ('path','sha256')}
         if self.config_edit:
@@ -182,9 +200,13 @@ class BridgeTests(unittest.TestCase):
         now = datetime.now(timezone.utc).replace(microsecond=0) - (timedelta(hours=1) if expired else timedelta())
         iso = lambda value: value.isoformat(timespec='milliseconds').replace('+00:00', 'Z')
         model = config['model']
-        video = model == 'minimax/h3-max/image-to-video'
-        if video:
+        h3 = model == 'minimax/h3-max/image-to-video'
+        video = h3 or model in KLING_RATES
+        if h3:
             base = '.04'
+        elif model in KLING_RATES:
+            base = KLING_RATES[model]
+            estimate = str(Decimal(base) * 6)
         unit = 'seconds' if video else 'image'
         api_body = encoded(dict(prices=[dict(endpoint_id=model, currency='USD', unit=unit, unit_price=base)]))
         api_name = receipt_id + '.api.body'
@@ -201,7 +223,7 @@ class BridgeTests(unittest.TestCase):
             sources.append(dict(source_url='https://fal.ai/models/fal-ai/nano-banana-2/edit', retrieved_at=iso(now),
                 body_sha256=digest(public), archive_file=public_name,
                 selected=dict(base_unit_price_usd=float(base), resolution='2K', resolution_multiplier=1.5)))
-        if video:
+        if h3:
             public_name = receipt_id + '.public.body'
             public = b'<html>synthetic H3 pricing fixture: base .04 and 768P .05</html>'
             (receipt_dir / public_name).write_bytes(public)
@@ -330,6 +352,80 @@ class BridgeTests(unittest.TestCase):
                 path.write_bytes(original + b'mutation')
                 self.blocked(code,bridge.check_context,self.message())
                 path.write_bytes(original)
+
+    def test_each_kling_model_can_reserve_six_seconds_and_resume_only_its_own_request(self):
+        for model, reserved in [('kling/v4/image-to-video', '0.942'),
+                                ('fal-ai/kling-video/v3/pro/image-to-video', '0.84'),
+                                ('fal-ai/kling-video/v2.6/pro/image-to-video', '0.42')]:
+            for view in (None, 'attack', 'walk_turn'):
+                with self.subTest(model=model, view=view):
+                    self.build_fixture('video', video_model=model, view_action=view, attempt_policy='continuous_motion_v1')
+                    marked = bridge.before_submit(self.message(before=True))
+                    self.assertTrue(marked['submit_allowed'])
+                    state = ledger.inspect_task(self.task['task_manifest'])
+                    self.assertEqual(reserved, state['operations'][self.primary_id]['amount_usd'])
+                    self.assertEqual(model, state['strategies'][self.strategy]['effective_descriptor']['model'])
+                    self.blocked('TASK_SUBMISSION_UNRESOLVED', bridge.before_submit, self.message(before=True))
+                    ledger.record_outcome(self.task['task_manifest'], self.primary_id,
+                                          dict(status='pending', evidence='queue', provider_request_id='id-kling'))
+                    self.primary_receipt['path'].unlink()
+                    recovered = bridge.before_submit(self.message(before=True))
+                    self.assertEqual((False, 'id-kling'), (recovered['submit_allowed'], recovered['provider_request_id']))
+
+    def test_kling_cannot_mark_a_mixed_model_loop_audio_hdr_or_duration(self):
+        v4 = 'kling/v4/image-to-video'
+        v3 = 'fal-ai/kling-video/v3/pro/image-to-video'
+        for model, edit in [(v4, lambda c: c.update(model=v3)),
+                            (v3, lambda c: c['input'].update(generate_audio=True)),
+                            (v3, lambda c: c['input'].update(generate_audio=0)),
+                            (v4, lambda c: c['input'].update(hdr=True)),
+                            (v4, lambda c: c['input'].update(duration=10)),
+                            (v4, lambda c: c['input'].update(resolution='1080p')),
+                            (v3, lambda c: c['input'].update(end_image_same_as_start=False))]:
+            with self.subTest(model=model, edit=edit):
+                self.build_fixture('video', video_model=model, attempt_policy='continuous_motion_v1', config_edit=edit)
+                self.blocked('TASK_SCOPE_MISMATCH', bridge.before_submit, self.message(before=True))
+                self.assertFalse(ledger.inspect_task(self.task['task_manifest'])['operations'][self.primary_id]['submission_started'])
+
+    def test_kling_account_tariff_must_be_exact_unconditional_and_cover_all_six_seconds(self):
+        for form in ('mixed_rates', 'partial_page', 'unpriced_option', 'discounted_effective', 'wrong_units'):
+            with self.subTest(form=form):
+                self.build_fixture('video', video_model='fal-ai/kling-video/v3/pro/image-to-video', attempt_policy='continuous_motion_v1')
+                receipt = self.primary_receipt['value']
+                source = receipt['sources'][0]
+                body_path = self.primary_receipt['path'].parent / source['archive_file']
+                body = json.loads(body_path.read_text())
+                if form == 'mixed_rates':
+                    body['prices'].append(dict(body['prices'][0], endpoint_id='another/model'))
+                elif form == 'partial_page':
+                    body.update(has_more=True, next_cursor='2')
+                elif form == 'unpriced_option':
+                    body['prices'][0]['audio_multiplier'] = 2
+                elif form == 'discounted_effective':
+                    receipt.update(effective_unit_price_usd=.13, estimated_cost_usd=.78, estimated_cost_usd_decimal='0.78')
+                else:
+                    receipt.update(reserved_units=5, estimated_cost_usd=.7, estimated_cost_usd_decimal='0.7')
+                self.write(body_path, body)
+                source['body_sha256'] = digest(body_path.read_bytes())
+                self.write(self.primary_receipt['path'], receipt)
+                replacement = dict(self.ops[0], quote_sha256=digest(self.primary_receipt['path'].read_bytes()),
+                                   amount_usd=receipt['estimated_cost_usd_decimal'])
+                ledger.reprice_plan(self.task['task_manifest'], 'run1', self.attempt_id, [replacement, self.ops[1]])
+                self.blocked('PRICE_RECEIPT_INVALID', bridge.before_submit, self.message(before=True))
+                self.assertFalse(ledger.inspect_task(self.task['task_manifest'])['operations'][self.primary_id]['submission_started'])
+
+    def test_managed_kling_primary_requires_a_sealed_motion_review_even_for_single_source(self):
+        self.build_fixture('video', video_model='kling/v4/image-to-video')
+        self.blocked('RAW_REVIEW_POLICY_REQUIRED', bridge.before_submit, self.message(before=True))
+        self.assertFalse(ledger.inspect_task(self.task['task_manifest'])['operations'][self.primary_id]['submission_started'])
+
+    def test_kling_cannot_mark_without_the_sealed_adjacent_frame_policy(self):
+        for continuity in (None, 'unverified'):
+            with self.subTest(continuity=continuity):
+                self.build_fixture('video', video_model='kling/v4/image-to-video',
+                                   attempt_policy='continuous_motion_v1', continuity_policy=continuity)
+                self.blocked('TASK_SCOPE_MISMATCH', bridge.before_submit, self.message(before=True))
+                self.assertFalse(ledger.inspect_task(self.task['task_manifest'])['operations'][self.primary_id]['submission_started'])
 
     def test_bridge_rejects_turn_downgrade_even_when_new_config_is_reserved_and_bound(self):
         for name, edit in [('omit endpoint', lambda c: c.pop('end_source')),

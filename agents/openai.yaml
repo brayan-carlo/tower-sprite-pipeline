@@ -1,7 +1,7 @@
 interface:
   display_name: "Tower Sprite Pipeline"
-  short_description: "Create and animate layered game maps or character sprites"
-  default_prompt: "Use $tower-sprite-pipeline to animate a layered map with wind, directional currents, foreground depth and optional wildlife appropriate to its habitat, or animate an isolated character in the requested action and direction."
+  short_description: "Create and animate turrets, maps and sprites. Export to Unity."
+  default_prompt: "Use $tower-sprite-pipeline to create turrets or animate my map, character or turret. Give each mechanism its own articulated motion, preserve its supports and foreground occlusion, review the sprites at game scale, and export Unity prefabs and a playable map scene when requested."
 
 policy:
   allow_implicit_invocation: true

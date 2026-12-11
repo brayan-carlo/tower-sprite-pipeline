@@ -2,7 +2,7 @@
 
 ## Try the local tools
 
-Use Git, Python 3.12 and Pillow. From PowerShell, clone the repository and install the documented dependencies in a separate virtual environment.
+Use Git and Python 3.12. Install Pillow and NumPy from the requirements file; maps additionally need FFmpeg. From PowerShell, clone the repository and install the documented dependencies in a separate virtual environment.
 
 ```powershell
 git clone https://github.com/brayan-carlo/tower-sprite-pipeline.git
@@ -81,6 +81,20 @@ git clone https://github.com/brayan-carlo/tower-sprite-pipeline.git $skillDirect
 
 Open Codex with the skill available, attach an isolated PNG and ask for one action and view. You can name `$tower-sprite-pipeline` explicitly. [Skill entry point](../SKILL.md)
 
+## Turret and Unity commands
+
+From the repository root, `python -B scripts/turret_workflow.py --help` lists the layered build, demo and Unity export commands. The agent prepares the art layers and recipe from the supplied image, then uses that same package for previews and prefabs. [Authoring and review](../references/animated-turrets.md) · [Unity import and Play checks](../references/unity-turrets.md)
+
+For development tests, install the legacy SDK outside an active Codex installation, using Node.js 22 or newer and the existing lockfile:
+
+```sh
+pnpm install --frozen-lockfile --ignore-scripts
+python -B -m unittest discover -s scripts
+node --test scripts/test_fal_sheet_transport.mjs scripts/test_fal_sheet_task_transport.mjs
+```
+
+PyYAML enables independent Unity serialization tests. Optional UnityYAMLMerge, UnityEngine references, Windows CLR tools and archived art fixtures enable additional cases. The historical raster tests also require their validated Python/Pillow decoder; set `TOWER_SPRITE_PYTHON_EXE` and `TOWER_SPRITE_PYTHON` to that interpreter. See the [validation record](VALIDATION.md) for the tested environment and skips.
+
 ## Use FAL for new motion
 
 Set `FAL_KEY` in the account or process environment used by Codex. On Windows, use **Edit environment variables for your account**, then reopen the application to load the value. The workflow reads the process environment or the Windows user environment. Keep the key out of the repository, command arguments, issue bodies and chat messages.
@@ -88,3 +102,5 @@ Set `FAL_KEY` in the account or process environment used by Codex. On Windows, u
 Attach one of your own images or a [public source pose](../examples/README.md). An example request is “One downward hammer attack facing the camera, 8 frames at 150 ms. Quote it first. Keep the hammer in the same hand and preserve the pixel style.” For a sequence you can say “Camina de perfil, gira hacia mí y ataca”.
 
 The agent records the quote and your authorized cap, reuses verified existing guides or clips when appropriate, and reviews the source motion before cleanup. Reopening the recorded job preserves its identity and allowance. Play the exported GIF at game size and inspect the contact, the grip and the loop or recovery. [Quality checks](STATUS.md) · [Budget and recovery](../references/task-budget-and-corrections.md)
+
+New managed tasks default to a shared US$2 cap. Model selection may need the key to obtain current account pricing before it can create a run manifest. After secure key setup, repeat generation for the same target if no manifest was returned; resume an existing run only with its verified manifest.

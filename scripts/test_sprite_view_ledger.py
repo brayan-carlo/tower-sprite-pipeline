@@ -100,6 +100,63 @@ class ViewLedgerTests(unittest.TestCase):
         for policy in (None, 'lateral_action_v1'):
             self.assert_block('RAW_REVIEW_POLICY_REQUIRED', self.begin, task, view_request(), policy=policy)
 
+    def test_model_identity_is_sealed_for_reviewed_single_and_paired_views(self):
+        for action, angle in (('walk_turn', 'left'), ('attack', 'front')):
+            req = view_request(action, start=angle)
+            requirements = {'start_orientation': angle} if action == 'walk_turn' else {}
+            original = descriptor(req)
+            self.assertEqual(original, descriptor(dict(req, video_model='minimax/h3-max/image-to-video')))
+            self.assertEqual('sprite_directional_h3_v1', original['schema'])
+            for model in ('kling/v4/image-to-video', 'fal-ai/kling-video/v3/pro/image-to-video',
+                          'fal-ai/kling-video/v2.6/pro/image-to-video'):
+                with self.subTest(action=action, model=model):
+                    selected = dict(req, video_model=model)
+                    task = self.task(selected, **requirements)
+                    strategy = self.begin(task, selected)
+                    recorded = ledger.inspect_task(task)['strategies'][strategy]['effective_descriptor']
+                    self.assertEqual(model, recorded['model'])
+                    self.assertEqual(original['conditioning'], recorded['conditioning'])
+                    self.assertNotEqual(original['schema'], recorded['schema'])
+                    self.assertNotIn('guide_inputs', recorded)
+                    self.assert_block('TASK_STRATEGY_COLLISION', self.begin, task, req)
+                    invalid = dict(descriptor(selected), model='vendor/arbitrary-video')
+                    self.assert_block('TASK_POLICY_UNSUPPORTED', ledger.begin_attempt, task, 'one', 'one:extra',
+                                      invalid, raw_review_policy=POLICY)
+            with self.assertRaises(ledger.WorkflowError):
+                descriptor(dict(req, video_model='vendor/arbitrary-video'))
+
+    def test_migrated_kling_view_record_keeps_its_exact_endpoint_and_cannot_be_reopened_with_a_new_guide(self):
+        fixture = history_fixtures.LedgerTests()
+        fixture.root = self.root
+        req = dict(view_request(), video_model='kling/v4/image-to-video')
+        source = descriptor(req)
+        for inconsistent in (False, True):
+            bundle = fixture.history_bundle()
+            bundle['coverage']['target_ids'] = ['sprite']
+            record = fixture.history_record(descriptor=source)
+            record.update(target_id='sprite', source_sha256=ORIGINAL)
+            bundle['attempts'] = [record]
+            bundle['reservations'][0].update(target_id='sprite', source_sha256=ORIGINAL)
+            if inconsistent:
+                record['mechanism']['model'] = 'fal-ai/kling-video/v3/pro/image-to-video'
+            requirement = dict(schema='sprite_history_requirement_v1', migration_id=bundle['migration_id'],
+                               bundle_sha256=hashlib.sha256(encoded(bundle)).hexdigest())
+            target = dict(target_id='sprite', source_sha256=ORIGINAL, action='walk_turn', orientation='front',
+                          requirements={'start_orientation': 'left'})
+            task = ledger.create_task(self.root, self.auth, [target], historical_import=requirement)['task_manifest']
+            if inconsistent:
+                self.assert_block('TASK_SCHEMA_INVALID', ledger.import_task_history, task, bundle)
+                self.assertEqual('pending', ledger.inspect_task(task)['history_status'])
+                continue
+            ledger.import_task_history(task, bundle)
+            different_guide = view_request()
+            different_guide['view_guides']['end']['sha256'] = 'd' * 64
+            self.assert_block('TASK_HISTORY_MECHANISM_CLOSED', ledger.check_history_context, task, 'sprite',
+                              descriptor(dict(different_guide, video_model=req['video_model'])))
+            self.assertIsNone(ledger.check_history_context(task, 'sprite', descriptor(different_guide)))
+            self.bind(task, 'authorized')
+            self.assertEqual('0.4', ledger.inspect_task(task)['reserved_total_usd'])
+
     def test_new_guides_prompt_and_price_cannot_reopen_a_pending_or_exhausted_h3(self):
         self.assertTrue(callable(getattr(ledger, 'view_generation_descriptor', None)))
         req = view_request()

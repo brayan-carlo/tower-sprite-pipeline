@@ -16,14 +16,16 @@ import time
 import uuid
 
 from sheet_workflow_state import WorkflowError, atomic_json, encoded, new_or_identical, run_lock
+from sprite_video_models import H3, KLING_MODELS, video_model
 
+DEFAULT_TASK_CAP_USD = '2'
 OPERATION_KINDS = ('provider_animation', 'alpha_edge_cleanup', 'body_x_alignment', 'native_motion_construction')
 BUDGET_BASES = ('fal_operational_reservations', 'total_provider_cap')
 _TERMINAL = ('completed', 'failed', 'cancelled', 'rejected')
 _OUTCOMES = ('accepted', 'pending', 'uncertain') + _TERMINAL
 _HEX = re.compile(r'^[0-9a-f]{64}$')
 _EVENT = re.compile(r'^[0-9]{8}\.json$')
-_DESCRIPTOR_MODELS_V1 = dict(sheet=('fal-ai/nano-banana-2/edit',), video=('minimax/h3-max/image-to-video',),
+_DESCRIPTOR_MODELS_V1 = dict(sheet=('fal-ai/nano-banana-2/edit',), video=KLING_MODELS | {H3},
                          alpha_edge_cleanup=('alpha_edge_cleanup',), body_x_alignment=('body_x_preserve_y_v1',),
                          native_motion_construction=('quadruped_two_stride', 'articulated_biped_walk', 'articulated_biped_planted_attack'))
 
@@ -180,7 +182,7 @@ def _descriptor_v1(value, target):
     if source != target['source_sha256']:
         _fail('TASK_SOURCE_MISMATCH')
     model = _text(value['model']).lower()
-    if model not in _DESCRIPTOR_MODELS_V1[route]:
+    if model not in _DESCRIPTOR_MODELS_V1[route] or (model in KLING_MODELS and value['model'] != model):
         _fail('TASK_POLICY_UNSUPPORTED')
     if route == 'native_motion_construction':
         actions = dict(quadruped_two_stride='run', articulated_biped_walk='walk', articulated_biped_planted_attack='attack')
@@ -195,10 +197,13 @@ _ENDPOINT_STAGES = ('input_ready', 'pair_ready', 'ab_ready', 'cycle_ready')
 _SEEDREAM_FAMILY = 'seedream45_wan_flf2v_cycle_v1'
 _SEEDREAM_VARIANT = 'seedream45_a_identity_v1'
 _VIEW_SCHEMA = 'sprite_directional_h3_v1'
+_VIDEO_VIEW_SCHEMA = 'sprite_directional_video_v1'
+_VIEW_SCHEMAS = (_VIEW_SCHEMA, _VIDEO_VIEW_SCHEMA)
 _VIEW_POLICY = 'directional_action_v1'
+_CONTINUOUS_POLICY = 'continuous_motion_v1'
 
 
-def _view_strategy(action, start, end, original):
+def _view_strategy(action, start, end, original, model):
     side, depth = ('left', 'right'), ('front', 'back')
     if action == 'walk_turn':
         if not ((start in side and end in depth) or (start in depth and end in side)):
@@ -206,13 +211,15 @@ def _view_strategy(action, start, end, original):
     elif (action not in ('walk', 'attack') or end is not None or
           start not in depth + ('front_left', 'front_right', 'back_left', 'back_right')):
         _fail('TASK_POLICY_UNSUPPORTED')
-    return dict(schema=_VIEW_SCHEMA, route='video', model='minimax/h3-max/image-to-video',
+    if model not in _DESCRIPTOR_MODELS_V1['video']:
+        _fail('TASK_POLICY_UNSUPPORTED')
+    return dict(schema=_VIEW_SCHEMA if model == H3 else _VIDEO_VIEW_SCHEMA, route='video', model=model,
                 conditioning='reviewed_view_pair' if end else 'reviewed_view',
                 inputs=[dict(role='source', sha256=_sha(original))], start_orientation=start, end_orientation=end)
 
 
 def view_generation_descriptor(request, original_sha256):
-    """Describe both the H3 mechanism and the raw PNG identities used by this attempt."""
+    """Bind the selected video endpoint and both reviewed source identities to this attempt."""
     if not isinstance(request, dict) or request.get('route') != 'video':
         _fail('TASK_POLICY_UNSUPPORTED')
     guides = request.get('view_guides')
@@ -221,7 +228,7 @@ def view_generation_descriptor(request, original_sha256):
     turn = request.get('action') == 'walk_turn'
     start = request.get('start_orientation') if turn else request.get('orientation')
     end = request.get('orientation') if turn else None
-    strategy = _view_strategy(request.get('action'), start, end, original_sha256)
+    strategy = _view_strategy(request.get('action'), start, end, original_sha256, video_model(request))
     if turn != ('end' in guides) or (not turn and request.get('start_orientation', start) != start):
         _fail('TASK_SOURCE_MISMATCH')
     guide_inputs, matches = {}, {}
@@ -254,7 +261,7 @@ def _guide_inputs(value, turn, original):
 
 def generation_mechanism(descriptor):
     """Guide PNGs bind the attempt, while replacements share its existing mechanism quota."""
-    if descriptor.get('schema') == _VIEW_SCHEMA:
+    if descriptor.get('schema') in _VIEW_SCHEMAS:
         return {k: v for k, v in descriptor.items() if k != 'guide_inputs'}
     return descriptor
 
@@ -273,15 +280,18 @@ def _seedream_descriptor(descriptor):
 def _descriptor(value, target):
     if not isinstance(value, dict) or 'schema' not in value:
         return _descriptor_v1(value, target)
-    if value.get('schema') == _VIEW_SCHEMA:
+    if value.get('schema') in _VIEW_SCHEMAS:
         turn = target['action'] == 'walk_turn'
         orientation = target['orientation']
         start = target['requirements'].get('start_orientation') if turn else orientation
         if start != value.get('start_orientation') or (turn and orientation != value.get('end_orientation')):
             _fail('TASK_SCOPE_MISMATCH')
-        expected = _view_strategy(target['action'], start, orientation if turn else None, target['source_sha256'])
+        expected = _view_strategy(target['action'], start, orientation if turn else None, target['source_sha256'],
+                                  _text(value.get('model')))
         if 'guide_inputs' in value:
             expected['guide_inputs'] = _guide_inputs(value['guide_inputs'], turn, target['source_sha256'])
+        elif expected['schema'] == _VIDEO_VIEW_SCHEMA:
+            _fail('TASK_SOURCE_MISMATCH')
         if value != expected:
             _fail('TASK_POLICY_UNSUPPORTED')
         return expected
@@ -1038,17 +1048,18 @@ def _feedback(correction):
 def _guard_pending_raw_operations(state, attempts):
     for attempt in attempts:
         policy = attempt.get('raw_review_policy')
-        if policy not in ('opaque_sheet_v1', _VIEW_POLICY):
+        reviewed_video = policy in (_VIEW_POLICY, _CONTINUOUS_POLICY)
+        if not reviewed_video and policy != 'opaque_sheet_v1':
             continue
-        if policy == _VIEW_POLICY and not attempt.get('plan_operation_ids'):
+        if reviewed_video and not attempt.get('plan_operation_ids'):
             _fail('RAW_STRATEGY_REQUIRES_REVIEW')
         for name in attempt.get('plan_operation_ids', []):
             operation = state['operations'][name]
             if _endpoint_terminal(operation):
                 continue
             plan = operation.get('deferred_config')
-            if ((operation['kind'] == 'provider_animation' and (operation['submission_started'] or policy == _VIEW_POLICY))
-                    or (policy == _VIEW_POLICY and operation['submission_started'])
+            if ((operation['kind'] == 'provider_animation' and (operation['submission_started'] or reviewed_video))
+                    or (reviewed_video and operation['submission_started'])
                     or (plan and _endpoint_complete(state['operations'][plan['primary_operation_id']]))):
                 _fail('RAW_STRATEGY_REQUIRES_REVIEW')
 
@@ -1083,6 +1094,60 @@ def _guard_review_correction(state, prior, correction):
         _fail('TASK_CORRECTION_REQUIRED')
     if any(item['correction'] is not None and _feedback(item['correction']) == _feedback(correction) for item in prior):
         _fail('TASK_CORRECTION_REQUIRED')
+
+
+def _guard_profiled_retry(state, previous, correction):
+    review = previous.get('review', {})
+    if review.get('decision') == 'reject':
+        if (all(d.startswith(('position_x:', 'alpha_edge:')) for d in review['defects'])
+                or (correction and correction['defect'].startswith(('position_x:', 'alpha_edge:')))):
+            _fail('LOCAL_DERIVATION_REQUIRED')
+        if correction is None or correction['evidence'] != review['evidence']:
+            _fail('TASK_CORRECTION_REQUIRED')
+    else:
+        primary = state['operations'].get(previous['attempt_id'] + ':primary', {})
+        failure = next((o for o in primary.get('outcomes', []) if o['status'] in {'failed','cancelled','rejected'}), None)
+        if failure is None:
+            _fail('RAW_STRATEGY_REQUIRES_REVIEW')
+        if (correction is None or correction['evidence'] != failure['evidence']
+                or correction['defect'] != 'provider:' + failure['status']):
+            _fail('TASK_CORRECTION_REQUIRED')
+
+
+def _guard_video_model_change(state, target_id, descriptor, limit, attempt):
+    """A different endpoint needs its own reservation and cannot reopen the same correction quota."""
+    if descriptor['route'] != 'video':
+        return
+    prior, limits = [], [limit]
+    changed_model = False
+    for other in state['attempts'].values():
+        if other is attempt:
+            break  # A marker rechecks only attempts preceding its own claim.
+        strategy = state['strategies'][other['strategy_sha256']]
+        prior_descriptor = strategy['effective_descriptor']
+        if strategy['target_id'] != target_id or prior_descriptor['route'] != 'video':
+            continue
+        if prior_descriptor['model'] != descriptor['model']:
+            changed_model = True
+            operations = _endpoint_operations(state, other)
+            if not operations or not all(_endpoint_terminal(op) for op in operations):
+                _fail('TASK_SUBMISSION_UNRESOLVED')
+        if prior_descriptor['conditioning'] == descriptor['conditioning']:
+            prior.append(other)
+            limits.append(strategy['max_attempts'])
+    if not changed_model or not prior:
+        return
+    if len(prior) >= min(limits):
+        _fail('TASK_STRATEGY_EXHAUSTED')
+    previous = prior[-1]
+    policy = previous.get('raw_review_policy')
+    if policy and not attempt.get('raw_review_policy'):
+        _fail('RAW_REVIEW_POLICY_REQUIRED')
+    if (policy in ('lateral_action_v1', _VIEW_POLICY, _CONTINUOUS_POLICY)
+            and previous.get('review', {}).get('decision') != 'pass'
+            and any(op['submission_started'] for op in _endpoint_operations(state, previous))):
+        _guard_profiled_retry(state, previous, attempt['correction'])
+    _guard_review_correction(state, prior, attempt['correction'])
 
 
 def _lineage_runs(state, run_id):
@@ -1310,6 +1375,9 @@ def _history_mechanism(record, target, reservations):
     descriptor = mechanism['current_descriptor']
     model = _text(mechanism['model']).lower() if mechanism['model'] is not None else None
     known_route = next((route for route, models in _DESCRIPTOR_MODELS_V1.items() if model in models), None)
+    # Pre-Kling bundles retain their sealed classification, including partial conditioning evidence.
+    if resolution != 'current_descriptor' and model in KLING_MODELS:
+        known_route = None
     if resolution == 'legacy_unsupported' and known_route is not None:
         _fail()
     if resolution == 'legacy_unsupported' and kind in ('provider_generation', 'native_construction') and model is None:
@@ -1317,7 +1385,8 @@ def _history_mechanism(record, target, reservations):
     if kind == 'local_derivation' and known_route in ('sheet', 'video', 'native_motion_construction'):
         _fail()
     if resolution == 'current_descriptor':
-        normalized = _descriptor_v1(descriptor, target)
+        normalized = (_descriptor(descriptor, target) if isinstance(descriptor, dict) and descriptor.get('schema') in _VIEW_SCHEMAS
+                      else _descriptor_v1(descriptor, target))
         if (descriptor != normalized or any(mechanism[key] != normalized[key] for key in ('route', 'model', 'conditioning'))
                 or (kind == 'provider_generation' and normalized['route'] not in ('sheet', 'video'))
                 or (kind == 'native_construction' and normalized['route'] != 'native_motion_construction')
@@ -1444,6 +1513,39 @@ def _history_blocked_targets(state):
                        and record['mechanism']['resolution'] == 'unresolved')})
 
 
+def _history_generation_guard(state, record, descriptor):
+    mechanism = record['mechanism']
+    previous = mechanism['current_descriptor']
+    if (previous is None and descriptor['route'] == 'video' and descriptor['model'] in KLING_MODELS
+            and record['kind'] == 'provider_generation' and mechanism['resolution'] == 'legacy_unsupported'
+            and (mechanism['model'] or '').strip().lower() == descriptor['model']):
+        if mechanism['route'] not in (None, 'video'):
+            _fail('TASK_HISTORY_UNRESOLVED')
+        if mechanism['conditioning'] == 'single_source':
+            previous = dict(route='video', model=descriptor['model'], conditioning='single_source',
+                            inputs=[dict(role='source', sha256=record['source_sha256'])])
+        elif mechanism['conditioning'] == descriptor['conditioning']:
+            _fail('TASK_HISTORY_MECHANISM_CLOSED')
+        else:
+            _fail('TASK_HISTORY_UNRESOLVED')
+    if previous is None:
+        return
+    if generation_mechanism(previous) == generation_mechanism(descriptor):
+        _fail('TASK_HISTORY_MECHANISM_CLOSED')
+    # A reviewed single view can be the very same visible provider input as the original.
+    for view, single in ((descriptor, previous), (previous, descriptor)):
+        if (view.get('schema') not in _VIEW_SCHEMAS or view['conditioning'] != 'reviewed_view'
+                or single != dict(route='video', model=view['model'], conditioning='single_source', inputs=view['inputs'])):
+            continue
+        guides = view.get('guide_inputs')
+        if guides is None:
+            # H3 journals written before per-guide bindings retain their original replay/recovery contract.
+            if not state.get('_replaying_events'):
+                _fail('TASK_HISTORY_UNRESOLVED')
+        elif guides['start'] == single['inputs'][0]['sha256'] or guides.get('equals_original_pixels', {}).get('start') is True:
+            _fail('TASK_HISTORY_MECHANISM_CLOSED')
+
+
 def _history_guard(state, target_id, descriptor=None):
     if 'historical_import' not in state:
         return
@@ -1462,10 +1564,10 @@ def _history_guard(state, target_id, descriptor=None):
                 _fail('TASK_HISTORY_MECHANISM_CLOSED')
             if record['kind'] not in ('provider_generation', 'unresolved'):
                 continue
-            if (model in ('fal-ai/nano-banana-2/edit', 'minimax/h3-max/image-to-video') and conditioning == 'single_source'):
+            if model in KLING_MODELS or (model in ('fal-ai/nano-banana-2/edit', H3) and conditioning == 'single_source'):
                 continue
             if model in ('fal-ai/wan-motion', 'fal-ai/veo3.1/first-last-frame-to-video',
-                         'fal-ai/vidu/q2/reference-to-video', 'fal-ai/kling-video/v3/pro/image-to-video',
+                         'fal-ai/vidu/q2/reference-to-video',
                          'fal-ai/wan-flf2v', 'fal-ai/bytedance/seedream/v4/edit', 'fal-ai/bytedance/seedream/v4.5/edit'):
                 continue
             _fail('TASK_HISTORY_UNRESOLVED')
@@ -1490,13 +1592,13 @@ def _history_guard(state, target_id, descriptor=None):
                 if conditioning == 'pose_edit_then_opposite_endpoints':
                     _fail('TASK_HISTORY_MECHANISM_CLOSED')
                 _fail('TASK_HISTORY_UNRESOLVED')
-            if model == 'minimax/h3-max/image-to-video' and conditioning == 'single_source':
+            if model in KLING_MODELS or (model == H3 and conditioning == 'single_source'):
                 continue
             # Closed reconciliation of the frozen inventory (root's preflight ruling).
             # These are distinct endpoints, never aliases for FLF2V. The historical
             # parser/catalog remains frozen and may retain conditioning=None.
             if model in ('fal-ai/wan-motion', 'fal-ai/veo3.1/first-last-frame-to-video',
-                         'fal-ai/vidu/q2/reference-to-video', 'fal-ai/kling-video/v3/pro/image-to-video'):
+                         'fal-ai/vidu/q2/reference-to-video'):
                 continue
             # Uncatalogued provider generations cannot prove disjointness.
             _fail('TASK_HISTORY_UNRESOLVED')
@@ -1504,18 +1606,7 @@ def _history_guard(state, target_id, descriptor=None):
         for record in state['historical_attempts'].values():
             if record['target_id'] != target_id or record['kind'] not in ('provider_generation', 'native_construction', 'external_image'):
                 continue
-            previous = record['mechanism']['current_descriptor']
-            if previous == descriptor:
-                _fail('TASK_HISTORY_MECHANISM_CLOSED')
-            if (descriptor.get('schema') == _VIEW_SCHEMA and descriptor['conditioning'] == 'reviewed_view'
-                    and previous == dict(route='video', model=descriptor['model'], conditioning='single_source', inputs=descriptor['inputs'])):
-                guides = descriptor.get('guide_inputs')
-                if guides is None:
-                    # Old directional events remain inspectable. A fresh purchase needs positive input identity.
-                    if not state.get('_replaying_events'):
-                        _fail('TASK_HISTORY_UNRESOLVED')
-                elif guides['start'] == previous['inputs'][0]['sha256'] or guides.get('equals_original_pixels', {}).get('start') is True:
-                    _fail('TASK_HISTORY_MECHANISM_CLOSED')
+            _history_generation_guard(state, record, descriptor)
 
 
 def _import_reservations(state, entries):
@@ -1630,9 +1721,16 @@ def _apply_core(state, kind, payload):
         run = _run(state, run_id)
         descriptor = _descriptor(payload['effective_descriptor'], state['targets'][run['target_id']])
         for existing in state['attempts'].values():
-            if existing['run_id'] == run_id and (descriptor['route'] == 'endpoint_cycle_v1' or _endpoint_attempt(state, existing)):
-                if existing['attempt_id'] != attempt_id or state['strategies'][existing['strategy_sha256']]['effective_descriptor'] != descriptor:
+            if existing['run_id'] != run_id:
+                continue
+            previous = state['strategies'][existing['strategy_sha256']]['effective_descriptor']
+            if 'endpoint_cycle_v1' in (descriptor['route'], previous['route']):
+                if existing['attempt_id'] != attempt_id or previous != descriptor:
                     _fail('TASK_STRATEGY_COLLISION')
+            if (descriptor['route'] in ('sheet', 'video') and previous['route'] in ('sheet', 'video')
+                    and (descriptor['model'] in KLING_MODELS or previous['model'] in KLING_MODELS)
+                    and previous != generation_mechanism(descriptor)):
+                _fail('TASK_STRATEGY_COLLISION')
         _history_guard(state, run['target_id'], descriptor)
         operation_kind = 'provider_animation' if descriptor['route'] in ('sheet', 'video', 'endpoint_cycle_v1', 'regional_video_inpaint_v1') else descriptor['route']
         _permit(state, operation_kind)
@@ -1709,11 +1807,11 @@ def _apply_core(state, kind, payload):
                        correction=correction, source_attempt=source_attempt)
         if 'guide_inputs' in descriptor:
             attempt['guide_inputs'] = descriptor['guide_inputs']
-        if (descriptor.get('schema') == _VIEW_SCHEMA) != (payload.get('raw_review_policy') == _VIEW_POLICY):
+        if (descriptor.get('schema') in _VIEW_SCHEMAS) != (payload.get('raw_review_policy') == _VIEW_POLICY):
             _fail('RAW_REVIEW_POLICY_REQUIRED')
         if 'raw_review_policy' in payload:
             if (descriptor['route'], payload['raw_review_policy']) not in (
-                    ('video', 'lateral_action_v1'), ('video', _VIEW_POLICY),
+                    ('video', 'lateral_action_v1'), ('video', _VIEW_POLICY), ('video', _CONTINUOUS_POLICY),
                     ('video', 'background_layer_motion_v1'), ('sheet', 'opaque_sheet_v1')):
                 _fail('TASK_POLICY_UNSUPPORTED')
             attempt['raw_review_policy'] = payload['raw_review_policy']
@@ -1729,7 +1827,7 @@ def _apply_core(state, kind, payload):
             attempt.update(endpoint_plan_sha256=plan_commitment, scope_sha256=run['scope_sha256'])
         old = state['attempts'].get(key)
         if old:
-            if ((old.get('raw_review_policy') == 'opaque_sheet_v1' and 'raw_review_policy' not in attempt)
+            if ((old.get('raw_review_policy') in ('opaque_sheet_v1', _CONTINUOUS_POLICY) and 'raw_review_policy' not in attempt)
                     or any(old.get(name) != value for name, value in attempt.items())):
                 _fail('TASK_STRATEGY_COLLISION')
             if _seedream_descriptor(descriptor):
@@ -1738,6 +1836,7 @@ def _apply_core(state, kind, payload):
         if _seedream_descriptor(descriptor):
             _seedream_guard(state, run['target_id'])
         _guard_submission(state, run['target_id'])
+        _guard_video_model_change(state, run['target_id'], descriptor, limit, attempt)
         if strategy:
             if len(strategy['attempt_keys']) >= limit:
                 _fail('TASK_STRATEGY_EXHAUSTED')
@@ -1745,22 +1844,8 @@ def _apply_core(state, kind, payload):
             _guard_pending_raw_operations(state, prior)
             previous = prior[-1]
             previous_policy = previous.get('raw_review_policy')
-            review = previous.get('review', {})
-            if previous_policy in ('lateral_action_v1', _VIEW_POLICY):
-                if review.get('decision') == 'reject':
-                    if (all(d.startswith(('position_x:', 'alpha_edge:')) for d in review['defects'])
-                            or (correction and correction['defect'].startswith(('position_x:', 'alpha_edge:')))):
-                        _fail('LOCAL_DERIVATION_REQUIRED')
-                    if correction is None or correction['evidence'] != review['evidence']:
-                        _fail('TASK_CORRECTION_REQUIRED')
-                else:
-                    primary = state['operations'].get(previous['attempt_id'] + ':primary', {})
-                    failure = next((o for o in primary.get('outcomes', []) if o['status'] in {'failed','cancelled','rejected'}), None)
-                    if failure is None:
-                        _fail('RAW_STRATEGY_REQUIRES_REVIEW')
-                    if (correction is None or correction['evidence'] != failure['evidence']
-                            or correction['defect'] != 'provider:' + failure['status']):
-                        _fail('TASK_CORRECTION_REQUIRED')
+            if previous_policy in ('lateral_action_v1', _VIEW_POLICY, _CONTINUOUS_POLICY):
+                _guard_profiled_retry(state, previous, correction)
             if previous_policy and attempt.get('raw_review_policy') != previous_policy:
                 _fail('RAW_REVIEW_POLICY_REQUIRED')
             if descriptor['route'] == 'endpoint_cycle_v1':
@@ -1947,8 +2032,10 @@ def _apply_core(state, kind, payload):
                     _fail('TASK_PLAN_INVALID')
         _attempt_open(state, operation['attempt_key'])
         _guard_submission(state, operation['target_id'])
-        if operation['kind'] == 'provider_animation' and attempt.get('raw_review_policy') in ('opaque_sheet_v1', _VIEW_POLICY):
+        if operation['kind'] == 'provider_animation':
             strategy = state['strategies'][operation['strategy_sha256']]
+            _guard_video_model_change(state, operation['target_id'], descriptor, strategy['max_attempts'], attempt)
+        if operation['kind'] == 'provider_animation' and attempt.get('raw_review_policy') in ('opaque_sheet_v1', _VIEW_POLICY, _CONTINUOUS_POLICY):
             others = [state['attempts'][key] for key in strategy['attempt_keys'] if key != operation['attempt_key']]
             _guard_pending_raw_operations(state, others)
             started = [other for other in others if other.get('review')
@@ -2172,6 +2259,8 @@ def _mutate(task_manifest, kind, payload):
 
 
 def create_task(output_root, authorization, targets, *, historical_import=None):
+    if historical_import is None and isinstance(authorization, dict) and 'cap_usd' not in authorization:
+        authorization = dict(authorization, cap_usd=DEFAULT_TASK_CAP_USD)
     authorization, targets = _authorization(authorization), _targets(targets)
     sealed = dict(authorization=authorization, targets=targets)
     if historical_import is not None:

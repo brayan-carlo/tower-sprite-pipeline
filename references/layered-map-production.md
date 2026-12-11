@@ -8,6 +8,8 @@ Para convertir el terreno y su receta en capas y GIF, usa el [comando de constru
 
 Prepara una [ficha de hábitat, fuerzas y organismos](environmental-coherence.md) por mapa. Vincula cada marca de la captura al objeto o tramo en píxeles nativos. En un lote con vida ambiental, selecciona un encuentro concreto por hábitat y dibuja sus poses al tamaño en que se verá junto a los edificios o el camino.
 
+Si el encargo utiliza fal, anima cada ser o elemento ambiental desde su PNG aislado. Conserva la ruta y el reloj del encuentro en la receta, el anclaje del material y las capas de oclusión. Comprueba cada transición del clip antes de insertar sus poses. [Generación de una capa aislada](living-backgrounds.md#generación-de-una-capa-aislada)
+
 1. Compón una calzada continua con entradas, curvas y salidas legibles. Reserva espacio en sus márgenes para elementos que puedan tapar al personaje. Conserva la imagen de origen.
 2. Si el mapa se crea desde cero, prepara un terreno limpio y objetos RGBA con la misma perspectiva, paleta, dirección de luz y grosor de trazo. Genera cada estilo a partir de su propia referencia. Selecciona el tamaño de los objetos por comparación con la arquitectura y la anchura del camino. Guarda una estampa de reposo que muestre la composición completa.
 3. Inspecciona también los elementos que ya aparecían pintados en el terreno. Un pretil de puente o el aro de una máquina pueden sobresalir sobre el recorrido. Extrae la silueta que corresponda y restaura lo que tapaba. Comprueba el reposo con el original y el fondo despejado con la pieza oculta.
