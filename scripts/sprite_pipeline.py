@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, __version__ as PILLOW_VERSION
+from pillow_compat import image_pixels
 from sheet_workflow_state import WorkflowError, atomic_json, sync_directory
 from transport_lock import transport_lock, manifest_lock_path, TransportLockError
 from sprite_runtime import resolve_node
@@ -317,7 +318,7 @@ def difference_score(left, right):
     difference = ImageChops.difference(left, right)
     return sum(
         1
-        for pixel in difference.get_flattened_data()
+        for pixel in image_pixels(difference)
         if pixel != (0, 0, 0, 0)
     )
 
@@ -348,7 +349,7 @@ def required_layer_coverage(source, rig):
             ImageChops.multiply(source_alpha, region_mask),
             ImageChops.invert(layer_masks[layer_name]),
         )
-        uncovered_pixels = sum(1 for alpha in uncovered.get_flattened_data() if alpha)
+        uncovered_pixels = sum(1 for alpha in image_pixels(uncovered) if alpha)
         results.append(
             {
                 "layer": layer_name,
@@ -439,11 +440,11 @@ def technical_qa(frames, sheet, source, rig, manifest, run_dir, estimated_cost_u
     bboxes = [frame.getbbox() for frame in frames]
     consecutive = [difference_score(a, b) for a, b in zip(frames, frames[1:])]
     closing = difference_score(frames[-1], frames[0])
-    source_colors = set(source.get_flattened_data())
+    source_colors = set(image_pixels(source))
     output_colors = {
         pixel
         for frame in frames
-        for pixel in frame.get_flattened_data()
+        for pixel in image_pixels(frame)
         if pixel[3]
     }
     checks = {

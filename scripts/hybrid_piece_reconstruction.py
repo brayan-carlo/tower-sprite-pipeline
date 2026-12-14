@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from PIL import Image, ImageChops
+from pillow_compat import image_pixels
 
 import hybrid_joint_reconstruction as joint
 from sprite_pipeline import polygon_mask, translate, overlay_exact
@@ -510,7 +511,7 @@ def _require_rgba_technical_master(master: Image.Image) -> None:
 
 
 def _opaque_mask_pixel_count(mask: Image.Image) -> int:
-    return sum(1 for alpha in mask.get_flattened_data() if alpha)
+    return sum(1 for alpha in image_pixels(mask) if alpha)
 
 
 def opaque_pixel_count(image: Image.Image) -> int:
@@ -527,7 +528,7 @@ def overlap_pixel_count(masks: list[Image.Image]) -> int:
         _blocked_part_atlas()
     return sum(
         1
-        for values in zip(*(mask.get_flattened_data() for mask in masks))
+        for values in zip(*(image_pixels(mask) for mask in masks))
         if sum(bool(value) for value in values) > 1
     )
 
@@ -549,9 +550,9 @@ def part_source_rgba_mismatch(part: Part, master: Image.Image) -> int:
     return sum(
         1
         for owned, source_pixel, part_pixel in zip(
-            part.ownership_mask.get_flattened_data(),
-            master.get_flattened_data(),
-            part.image.get_flattened_data(),
+            image_pixels(part.ownership_mask),
+            image_pixels(master),
+            image_pixels(part.image),
         )
         if owned and source_pixel != part_pixel
     )
@@ -597,11 +598,11 @@ def load_ownership_label_map(
         raise HybridBlocked("PART_OWNERSHIP_MAP_INVALID") from error
     allowed = frozenset({0, *contract.labels.values()})
     for alpha, label in zip(
-        master.getchannel("A").get_flattened_data(), labels.get_flattened_data()
+        image_pixels(master.getchannel("A")), image_pixels(labels)
     ):
         if label not in allowed or (alpha == 0) != (label == 0):
             _blocked_ownership_map()
-    used = frozenset(value for value in labels.get_flattened_data() if value)
+    used = frozenset(value for value in image_pixels(labels) if value)
     if used != frozenset(contract.labels.values()):
         _blocked_ownership_map()
     return labels
@@ -855,7 +856,7 @@ def _opaque_image_signature(image: Image.Image) -> tuple[int, tuple[int, int, in
         _blocked_part_atlas()
     alpha = image.getchannel("A")
     return (
-        sum(value != 0 for value in alpha.get_flattened_data()),
+        sum(value != 0 for value in image_pixels(alpha)),
         alpha.getbbox(),
     )
 
@@ -1060,9 +1061,9 @@ def masked_difference_count(
     return sum(
         1
         for left_pixel, right_pixel, selected in zip(
-            left.get_flattened_data(),
-            right.get_flattened_data(),
-            mask.get_flattened_data(),
+            image_pixels(left),
+            image_pixels(right),
+            image_pixels(mask),
         )
         if selected and left_pixel != right_pixel
     )

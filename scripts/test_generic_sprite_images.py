@@ -13,6 +13,7 @@ from PIL import ImageSequence
 
 sys.path.insert(0, str(Path(__file__).parent))
 import generic_sprite_images as images
+from pillow_compat import image_pixels
 
 
 class GenericSpriteImagesTests(unittest.TestCase):
@@ -197,7 +198,7 @@ class GenericSpriteImagesTests(unittest.TestCase):
         self.assertEqual([231, 17, 199], report["detected_background_rgb"])
         opaque_chroma = [
             pixel
-            for pixel in normalized.get_flattened_data()
+            for pixel in image_pixels(normalized)
             if pixel[:3] == (231, 17, 199) and pixel[3] > 0
         ]
         self.assertEqual([(231, 17, 199, 255)], opaque_chroma)

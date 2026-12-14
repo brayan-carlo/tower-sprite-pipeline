@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from PIL import Image, ImageDraw
+from pillow_compat import image_pixels
 
 from sheet_images import SheetImageError, assemble_sheet
 
@@ -65,7 +66,7 @@ def file_digest(path: str | Path) -> str:
 def color_bbox(image: Image.Image, color: tuple[int, int, int]) -> tuple[int, int, int, int]:
     rgba = image.convert("RGBA")
     mask = Image.new("L", rgba.size, 0)
-    mask.putdata([255 if pixel[:3] == color and pixel[3] else 0 for pixel in rgba.get_flattened_data()])
+    mask.putdata([255 if pixel[:3] == color and pixel[3] else 0 for pixel in image_pixels(rgba)])
     bbox = mask.getbbox()
     if bbox is None:
         raise AssertionError(f"color {color} is absent")

@@ -21,6 +21,7 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sequential_reconstruction as seq
+from pillow_compat import image_pixels
 from sprite_runtime import resolve_node
 
 
@@ -37,7 +38,7 @@ def is_relative_to(path, parent):
 
 
 def opaque_count(image):
-    return sum(1 for value in image.getchannel("A").get_flattened_data() if value)
+    return sum(1 for value in image_pixels(image.getchannel("A")) if value)
 
 
 def rectangle_fixture(box, color=(90, 120, 70, 255), size=(256, 416)):
@@ -1799,10 +1800,11 @@ class AcceptedFrameOrchestrationTests(unittest.TestCase):
         self.run["last_accepted_frame"] = count
         self._persist_run()
 
-    def _write_validated_assembly_frames(self):
+    def _write_validated_assembly_frames(self, *, subtle=False):
         for index in range(1, 9):
             frame = self.master.copy()
-            frame.putpixel((100 + index, 200), (90 + index, 120, 70, 255))
+            color = (81, 110, 65, 255) if subtle else (90 + index, 120, 70, 255)
+            frame.putpixel((100 + index, 200), color)
             raw_relative = f"raw/frame-{index:02d}/accepted.png"
             raw_path = self._raw_result(raw_relative, frame)
             self.run["requests"].append(
@@ -1913,6 +1915,45 @@ class AcceptedFrameOrchestrationTests(unittest.TestCase):
         assembled = seq.assemble_outputs(self.run_dir, self.manifest)
 
         self.assertEqual("READY_FOR_VISUAL_REVIEW", assembled["state"])
+
+    def test_assemble_refuses_motion_lost_during_gif_quantization(self):
+        self._write_validated_assembly_frames(subtle=True)
+        for _ in range(2):
+            report = seq.assemble_outputs(self.run_dir, self.manifest)
+            self.assertEqual(8, report["sequence"]["checks"]["distinct_hashes"])
+            self.assertEqual("TECHNICAL_REJECTED", report["state"])
+            self.assertFalse(report["passed"])
+            self.assertIn("LOOP_GIF_INVALID", report["failures"])
+            self.assertFalse(report["artifacts"])
+
+    def test_ready_replay_decodes_gif_even_when_both_manifests_have_the_replacement_hash(self):
+        self._write_validated_assembly_frames()
+        report = seq.assemble_outputs(self.run_dir, self.manifest)
+        run = json.loads(self.run_manifest_path.read_text())
+        path = self.run_dir/"previews/loop.gif"
+        self.master.save(path, format="GIF", duration=960, loop=0)
+        for data, dest in ((report, self.run_dir/"reports/qa_report.json"), (run, self.run_manifest_path)):
+            data["artifacts"]["loop_gif"]["sha256"] = sha256(path)
+            dest.write_text(json.dumps(data))
+        with self.assertRaisesRegex(seq.PipelineBlocked, "READY_PROVENANCE_INVALID"):
+            seq.assemble_outputs(self.run_dir, self.manifest)
+
+    def test_loop_validation_allows_a_pause_but_checks_every_duration_repeat_and_visible_pixels(self):
+        from test_local_gif_palettes import animation, indexed
+        size = seq.NORMALIZED_SIZE
+        def payload(*, loop=0, delays=(120,)*8, static=False):
+            frames = []
+            for index, delay in enumerate(delays):
+                values = bytearray([50]) * math.prod(size)
+                if not static:
+                    values[max(1,index)] = 51  # first two descriptors hold the same visible pose
+                frames.append((indexed(size, bytes(values)), (0,0), 1, delay))
+            return animation(frames, loop=loop)
+        seq._validate_loop_gif(payload())
+        for bad in (payload(loop=None), payload(loop=1), payload(delays=[120]*7),
+                    payload(delays=[100,140]+[120]*6), payload(static=True)):
+            with self.assertRaisesRegex(seq.PipelineBlocked, "LOOP_GIF_INVALID"):
+                seq._validate_loop_gif(bad)
 
     def test_assemble_builds_exact_review_artifacts_and_stops_at_ready(self):
         self._write_validated_assembly_frames()

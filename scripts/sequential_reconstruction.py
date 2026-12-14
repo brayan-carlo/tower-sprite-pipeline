@@ -6,6 +6,7 @@ import hashlib
 import math
 import os
 import shutil
+import struct
 import sys
 from uuid import uuid4
 from collections import deque
@@ -16,6 +17,9 @@ from transport_lock import transport_lock, manifest_lock_path, TransportLockErro
 from sheet_workflow_state import atomic_json, sync_directory
 
 from PIL import Image, ImageChops, ImageDraw
+from gif_structure import gif_structure
+from pillow_compat import image_pixels
+from sheet_images import _canonical_rgba_bytes
 
 
 class PipelineBlocked(RuntimeError):
@@ -190,7 +194,7 @@ def chroma_distance_mask(
 ) -> Image.Image:
     threshold_squared = CHROMA_RGB_DISTANCE_MAX * CHROMA_RGB_DISTANCE_MAX
     mask = Image.new("L", rgba.size, 0)
-    pixels = rgba.get_flattened_data() if hasattr(rgba, "get_flattened_data") else rgba.getdata()
+    pixels = image_pixels(rgba)
     mask.putdata(
         [
             255
@@ -328,7 +332,7 @@ def _resolve_runtime_config(config: dict) -> dict:
 
 
 def _opaque_count(image: Image.Image) -> int:
-    return sum(1 for value in image.getchannel("A").get_flattened_data() if value)
+    return sum(1 for value in image_pixels(image.getchannel("A")) if value)
 
 
 def _alpha_bbox(image: Image.Image):
@@ -419,7 +423,7 @@ def _aligned_identity_roi(image: Image.Image, ratios: list) -> Image.Image | Non
 
 def perceptual_hash64(image: Image.Image) -> int:
     normalized = image.convert("L").resize((8, 8), Image.Resampling.BOX)
-    values = list(normalized.get_flattened_data())
+    values = list(image_pixels(normalized))
     average = sum(values) / 64
     result = 0
     for value in values:
@@ -486,7 +490,7 @@ def identity_checks(
 def _reference_palette(master: Image.Image, colors: int) -> list[tuple[int, int, int]]:
     rgba = master.convert("RGBA")
     opaque_colors = [
-        pixel[:3] for pixel in rgba.get_flattened_data() if pixel[3]
+        pixel[:3] for pixel in image_pixels(rgba) if pixel[3]
     ]
     if not opaque_colors:
         return []
@@ -505,7 +509,7 @@ def palette_checks(frame: Image.Image, master: Image.Image, manifest: dict) -> d
     qa = manifest["qa"]
     palette = _reference_palette(master, qa["palette_colors"])
     opaque_pixels = [
-        pixel for pixel in frame.convert("RGBA").get_flattened_data() if pixel[3]
+        pixel for pixel in image_pixels(frame.convert("RGBA")) if pixel[3]
     ]
     failures = []
     chroma = manifest.get("chroma_rgb")
@@ -559,7 +563,7 @@ def palette_checks(frame: Image.Image, master: Image.Image, manifest: dict) -> d
 
 
 def _label_components(image: Image.Image):
-    alpha = bytes(image.convert("RGBA").getchannel("A").get_flattened_data())
+    alpha = bytes(image_pixels(image.convert("RGBA").getchannel("A")))
     width, height = image.size
     labels = [-1] * (width * height)
     components = []
@@ -602,9 +606,9 @@ def component_checks(
     _, frame_components = _label_components(frame)
     _, master_components = _label_components(master)
     baseline_count = len(master_components)
-    master_alpha = bytes(master.convert("RGBA").getchannel("A").get_flattened_data())
+    master_alpha = bytes(image_pixels(master.convert("RGBA").getchannel("A")))
     previous_alpha = (
-        bytes(previous.convert("RGBA").getchannel("A").get_flattened_data())
+        bytes(image_pixels(previous.convert("RGBA").getchannel("A")))
         if previous is not None and previous.size == frame.size
         else None
     )
@@ -747,7 +751,7 @@ def foot_checks(
         disconnected_labels = foot_labels - corridor_labels
         new_island_sizes = []
         if previous_rgba is not None:
-            previous_alpha = bytes(previous_rgba.getchannel("A").get_flattened_data())
+            previous_alpha = bytes(image_pixels(previous_rgba.getchannel("A")))
             for label in disconnected_labels:
                 points = frame_components[label]
                 if not any(previous_alpha[index] for index in points):
@@ -907,7 +911,7 @@ def _difference_score(left: Image.Image, right: Image.Image) -> int:
     difference = ImageChops.difference(left.convert("RGBA"), right.convert("RGBA"))
     return sum(
         1
-        for pixel in difference.get_flattened_data()
+        for pixel in image_pixels(difference)
         if pixel != (0, 0, 0, 0)
     )
 
@@ -1596,6 +1600,31 @@ def _save_contact_sheet(frames: list[Image.Image], destination: Path) -> None:
     _save_image_atomic(contact, destination, "PNG")
 
 
+def _validate_loop_gif(payload: bytes) -> None:
+    """The eight-frame pilot's 125 ms request encodes as 12 centiseconds."""
+    try:
+        size, count = gif_structure(payload, max_frames=8, max_pixels=8 * math.prod(NORMALIZED_SIZE))
+        if size != NORMALIZED_SIZE or count != 8:
+            raise PipelineBlocked("LOOP_GIF_INVALID")
+        with Image.open(io.BytesIO(payload)) as gif:
+            if gif.format != "GIF" or gif.n_frames != count or gif.info.get("loop") != 0:
+                raise PipelineBlocked("LOOP_GIF_INVALID")
+            visible = set()
+            for index in range(count):
+                gif.seek(index)
+                if gif.size != size or gif.info.get("duration") != 120:
+                    raise PipelineBlocked("LOOP_GIF_INVALID")
+                rgba = gif.convert("RGBA")
+                if not rgba.getchannel("A").getbbox():
+                    raise PipelineBlocked("LOOP_GIF_INVALID")
+                visible.add(hashlib.sha256(_canonical_rgba_bytes(rgba)).digest())
+            # Consecutive holds are valid. A completely static cycle is not.
+            if len(visible) < 2:
+                raise PipelineBlocked("LOOP_GIF_INVALID")
+    except (OSError, EOFError, ValueError, SyntaxError, IndexError, struct.error, Image.DecompressionBombError) as error:
+        raise PipelineBlocked("LOOP_GIF_INVALID") from error
+
+
 def _save_loop_gif(frames: list[Image.Image], destination: Path) -> None:
     temporary = destination.with_suffix(destination.suffix + ".tmp")
     converted = [frame.convert("RGBA") for frame in frames]
@@ -1807,6 +1836,16 @@ def _ready_report(run_dir: Path, run_manifest: dict, sequence: dict) -> dict:
     for name, (relative, size) in expected.items():
         artifact = report["artifacts"][name]
         try:
+            if name == "loop_gif":
+                if (not isinstance(artifact, Mapping) or artifact.get("path") != relative
+                        or artifact.get("dimensions") != list(size)):
+                    raise PipelineBlocked("READY_PROVENANCE_INVALID")
+                path, _ = _confined_reference(run_dir, relative, "previews")
+                payload = path.read_bytes()
+                if hashlib.sha256(payload).hexdigest() != artifact.get("sha256"):
+                    raise PipelineBlocked("READY_PROVENANCE_INVALID")
+                _validate_loop_gif(payload)
+                continue
             _checked_provenance_image(
                 run_dir,
                 artifact,
@@ -1815,7 +1854,7 @@ def _ready_report(run_dir: Path, run_manifest: dict, sequence: dict) -> dict:
                 size,
                 "RGBA",
             )
-        except PipelineBlocked as error:
+        except (OSError, PipelineBlocked) as error:
             raise PipelineBlocked("READY_PROVENANCE_INVALID") from error
     return report
 
@@ -1916,17 +1955,27 @@ def _assemble_outputs_locked(run_dir: Path, manifest: dict) -> dict:
     gif_path = _run_destination(run_dir, "previews/loop.gif")
     _save_contact_sheet(frames, contact_path)
     _save_loop_gif(frames, gif_path)
+    gif_payload = gif_path.read_bytes()
+    try:
+        _validate_loop_gif(gif_payload)
+    except PipelineBlocked as error:
+        failures = [str(error)]
+        return _write_global_reports(
+            run_dir, run_manifest, {**sequence, "passed": False, "failures": failures},
+            "TECHNICAL_REJECTED", failures,
+        )
     artifacts = {}
     for name, path in (
         ("sheet", sheet_path),
         ("contact_sheet", contact_path),
         ("loop_gif", gif_path),
     ):
-        with Image.open(path) as artifact_image:
+        payload = gif_payload if name == "loop_gif" else path.read_bytes()
+        with Image.open(io.BytesIO(payload)) as artifact_image:
             dimensions = list(artifact_image.size)
         artifacts[name] = {
             "path": path.relative_to(run_dir).as_posix(),
-            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "sha256": hashlib.sha256(payload).hexdigest(),
             "dimensions": dimensions,
         }
     return _write_global_reports(

@@ -8,6 +8,7 @@ from typing import Optional
 import warnings
 
 from PIL import Image
+from pillow_compat import image_pixels
 
 
 class GenericImageBlocked(Exception):
@@ -332,7 +333,7 @@ def _normalize_generated_frame_bytes(
     if raw_bbox is None:
         raise _blocked("FRAME_EMPTY")
     if raw_bbox[0] == 0 or raw_bbox[2] == recovered.width or raw_bbox[1] == 0:
-        pixels = tuple(recovered.get_flattened_data())
+        pixels = tuple(image_pixels(recovered))
         raise _blocked(
             "FRAME_CLIPPED",
             {
@@ -364,7 +365,7 @@ def _normalize_generated_frame_bytes(
         available_width = width - 2
         available_height = height - 1
         if available_width < 1 or available_height < 1:
-            pixels = tuple(recovered.get_flattened_data())
+            pixels = tuple(image_pixels(recovered))
             raise _blocked(
                 "FRAME_CLIPPED",
                 {
@@ -413,7 +414,7 @@ def _normalize_generated_frame_bytes(
         or normalized_bbox[2] == normalized.width
         or normalized_bbox[1] == 0
     ):
-        pixels = tuple(normalized.get_flattened_data())
+        pixels = tuple(image_pixels(normalized))
         raise _blocked(
             "FRAME_CLIPPED",
             {
@@ -550,7 +551,7 @@ _METRIC_DEFINITIONS = {
 def _visible_histogram(image: Image.Image) -> Counter:
     return Counter(
         (red >> 4, green >> 4, blue >> 4)
-        for red, green, blue, alpha in image.convert("RGBA").get_flattened_data()
+        for red, green, blue, alpha in image_pixels(image.convert("RGBA"))
         if alpha > 0
     )
 
@@ -578,8 +579,8 @@ def _advisory_comparison(candidate: Image.Image, reference: Image.Image) -> dict
             candidate_bbox[index] - reference_bbox[index]
             for index in range(4)
         ]
-    candidate_pixels = tuple(candidate_rgba.get_flattened_data())
-    reference_pixels = tuple(reference_rgba.get_flattened_data())
+    candidate_pixels = tuple(image_pixels(candidate_rgba))
+    reference_pixels = tuple(image_pixels(reference_rgba))
     candidate_mask = tuple(pixel[3] > 0 for pixel in candidate_pixels)
     reference_mask = tuple(pixel[3] > 0 for pixel in reference_pixels)
     candidate_histogram = _visible_histogram(candidate_rgba)
@@ -628,7 +629,7 @@ def technical_frame_report(
         expected_left = (width - (bbox[2] - bbox[0])) // 2
         if bbox[0] != expected_left:
             failures.append("FRAME_NOT_BOTTOM_CENTERED")
-    pixels = tuple(candidate.get_flattened_data())
+    pixels = tuple(image_pixels(candidate))
     return {
         "schema_version": 1,
         "frame_index": frame_index,

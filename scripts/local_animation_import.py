@@ -7,11 +7,13 @@ import io
 from itertools import accumulate
 import json
 import math
+import struct
 from pathlib import Path
 from functools import lru_cache
 
 from PIL import Image, ImageSequence, GifImagePlugin
 
+from gif_structure import gif_structure
 from sequential_reconstruction import PipelineBlocked, recover_alpha
 import sheet_images as codec
 from sheet_video import sample_video
@@ -81,18 +83,20 @@ def _write(output, payloads, manifest, report):
 
 def ingest_gif(path, output):
     """Decode the GIF as composited by Pillow and preserve its actual timeline."""
-    raw = _capture(path)
-    if not raw.startswith((b"GIF87a", b"GIF89a")):
-        raise AnimationImportError("GIF_FORMAT_INVALID")
-    if len(raw) < 13:
-        raise AnimationImportError("GIF_DECODE_FAILED")
-    size = int.from_bytes(raw[6:8], "little"), int.from_bytes(raw[8:10], "little")
-    if not all(size) or size[0] * size[1] > codec.MAX_PIXELS:
-        raise AnimationImportError("GIF_DECODE_LIMIT")
+    output = Path(output).resolve()
+    report, payloads = _decode_gif(_capture(path), output)
+    _write(output, payloads, "intake.json", report)
+    return report
+
+
+def _decode_gif(raw, output, *, archived=False):
+    try:
+        size, count = gif_structure(raw, max_frames=300, max_pixels=codec.MAX_PIXELS)
+    except ValueError as error:
+        raise AnimationImportError(str(error)) from error
     _verify_gif_decoder()
     payloads = {"raw.gif": raw}
-    paths, delays, visible_hashes = [], [], []
-    output = Path(output).resolve()
+    paths, delays, visible_hashes, frame_hashes = [], [], [], []
     try:
         with _PalettePreservingGif(io.BytesIO(raw)) as gif:
             width, height = gif.size
@@ -105,14 +109,25 @@ def ingest_gif(path, output):
                     raise AnimationImportError("GIF_DELAY_INVALID")
                 rgba = frame.convert("RGBA")
                 name = f"raw-frame-{ordinal:03d}.png"
-                payloads[name] = codec._png_bytes(rgba)
+                if archived:
+                    # Historical PNG encoders may differ. Bind the stored file
+                    # bytes and compare its actual pixels with the original GIF.
+                    png = _capture(output / name)
+                    image = _open_png(png)
+                    if image.size != size or image.tobytes() != rgba.tobytes():
+                        raise AnimationImportError("EVIDENCE_CHANGED")
+                else:
+                    png = payloads[name] = codec._png_bytes(rgba)
+                frame_hashes.append(_digest(png))
                 paths.append(str(output / name))
                 delays.append(duration)
                 visible_hashes.append(_visible_digest(rgba))
     except AnimationImportError:
         raise
-    except (OSError, EOFError, ValueError, SyntaxError, IndexError, Image.DecompressionBombError) as error:
+    except (OSError, EOFError, ValueError, SyntaxError, IndexError, struct.error, Image.DecompressionBombError) as error:
         raise AnimationImportError("GIF_DECODE_FAILED") from error
+    if len(paths) != count:
+        raise AnimationImportError("GIF_DECODE_FAILED")
     if len(set(visible_hashes)) < 2:
         raise AnimationImportError("GIF_NOT_ANIMATED")
     report = {
@@ -125,11 +140,33 @@ def ingest_gif(path, output):
         "durations_ms": delays,
         "duration_ms": sum(delays),
         "frame_paths": paths,
-        "frame_sha256": [_digest(payloads[Path(path).name]) for path in paths],
+        "frame_sha256": frame_hashes,
         "visible_frame_sha256": visible_hashes,
     }
-    _write(output, payloads, "intake.json", report)
-    return report
+    return report, payloads
+
+
+def _verified_intake(intake_path):
+    """Recompute the full timeline and all archived poses, including unselected ones."""
+    try:
+        path = Path(intake_path).absolute()
+        data = _capture(path)
+        intake = json.loads(data)
+        raw_path = Path(intake["raw_path"])
+        raw = _capture(raw_path)
+        if _digest(raw) != intake["raw_sha256"]:
+            raise AnimationImportError("EVIDENCE_CHANGED")
+        expected, _ = _decode_gif(raw, raw_path.parent, archived=True)
+        if encoded({key:intake[key] for key in expected}) != encoded(expected):
+            raise AnimationImportError("EVIDENCE_CHANGED")
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        if str(error) == "GIF_DECODER_UNSUPPORTED":
+            raise
+        raise AnimationImportError("EVIDENCE_CHANGED") from error
+    evidence = {"intake_path": str(path), "intake_sha256": _digest(data),
+                "raw_sha256": expected["raw_sha256"], "gif_loop": expected["gif_loop"],
+                "durations_ms": expected["durations_ms"], "duration_ms": expected["duration_ms"]}
+    return expected, evidence
 
 
 def _open_png(payload):
@@ -160,12 +197,9 @@ def _matte(frame):
     return frame, method
 
 
-def prepare(paths, output, *, count, durations=None, expected_hashes=None):
-    """Select existing poses and apply the same alpha rule to either source."""
+def _selection(paths, count, durations):
     if type(count) is not int or not 2 <= count <= 16 or len(paths) < count:
         raise AnimationImportError("INSUFFICIENT_DISTINCT_POSES")
-    if expected_hashes is not None and len(expected_hashes) != len(paths):
-        raise AnimationImportError("EVIDENCE_CHANGED")
     if durations is None:
         if len(paths) != count:
             raise AnimationImportError("EXPLICIT_VIDEO_SELECTION_REQUIRED")
@@ -178,6 +212,26 @@ def prepare(paths, output, *, count, durations=None, expected_hashes=None):
                    [bisect_right(ends, index * ends[-1] // count) for index in range(count)])
         if len(set(indices)) != count:
             raise AnimationImportError("INSUFFICIENT_DISTINCT_POSES")
+    return indices
+
+
+def prepare(paths, output, *, count, durations=None, expected_hashes=None, intake_path=None):
+    """Select existing poses and apply the same alpha rule to either source."""
+    if expected_hashes is not None and len(expected_hashes) != len(paths):
+        raise AnimationImportError("EVIDENCE_CHANGED")
+    evidence = None
+    if durations is not None or intake_path is not None:
+        if intake_path is None:
+            if not paths:
+                raise AnimationImportError("INSUFFICIENT_DISTINCT_POSES")
+            intake_path = Path(paths[0]).parent / "intake.json"
+        intake, evidence = _verified_intake(intake_path)
+        if ([str(path) for path in paths] != intake["frame_paths"]
+                or durations != intake["durations_ms"]
+                or (expected_hashes is not None and expected_hashes != intake["frame_sha256"])):
+            raise AnimationImportError("EVIDENCE_CHANGED")
+        expected_hashes = intake["frame_sha256"]
+    indices = _selection(paths, count, durations)
     output = Path(output).resolve()
     payloads, backgrounds, input_hashes = {}, [], []
     sizes, visible_hashes = set(), set()
@@ -205,6 +259,8 @@ def prepare(paths, output, *, count, durations=None, expected_hashes=None):
         "frame_paths": [str(output / name) for name in payloads],
         "frame_sha256": [_digest(payload) for payload in payloads.values()],
     }
+    if evidence is not None:
+        report.update(schema="local_comparison_prepared_v2", gif_evidence=evidence)
     _write(output, payloads, "prepared.json", report)
     return report
 
@@ -226,6 +282,28 @@ def _length(points, image):
     return result
 
 
+def _render_evidence(prepared, settings, count):
+    stored = prepared.get("gif_evidence")
+    if prepared.get("schema") == "local_comparison_prepared_v1" and stored is None:
+        if prepared["native_gif_duration_ms"] is None:
+            return None  # Historical video selections do not have GIF delays.
+        path = settings.get("intake_path")
+        if not path:
+            raise AnimationImportError("GIF_INTAKE_REQUIRED")
+    elif prepared.get("schema") == "local_comparison_prepared_v2" and isinstance(stored, dict):
+        path = stored.get("intake_path")
+    else:
+        raise AnimationImportError("EVIDENCE_CHANGED")
+    intake, evidence = _verified_intake(path)
+    indices = _selection(intake["frame_paths"], count, intake["durations_ms"])
+    if ((stored is not None and encoded(stored) != encoded(evidence))
+            or prepared["native_gif_duration_ms"] != intake["duration_ms"]
+            or prepared["ordinals"] != [i+1 for i in indices]
+            or prepared["input_frame_sha256"] != [intake["frame_sha256"][i] for i in indices]):
+        raise AnimationImportError("EVIDENCE_CHANGED")
+    return evidence
+
+
 def render(source, prepared_manifest, settings, output):
     """Calibrate once against the original and apply body-X alignment."""
     original = _capture(source)
@@ -245,7 +323,8 @@ def render(source, prepared_manifest, settings, output):
             or any(not isinstance(settings[name], str) or not settings[name].strip()
                    for name in ("anchor_name", "scale_anchor_name"))):
         raise AnimationImportError("RENDER_SETTINGS_INVALID")
-    duration = prepared["native_gif_duration_ms"]
+    evidence = _render_evidence(prepared, settings, count)
+    duration = evidence["duration_ms"] if evidence is not None else None
     if duration is not None and count * delay > duration:
         raise AnimationImportError("WOULD_SLOW_NATIVE_GIF")
     if len(hashes) != count or len(settings["body_anchors"]) != count:
@@ -287,6 +366,8 @@ def render(source, prepared_manifest, settings, output):
         "state": "COMPARISON_VISUAL_REVIEW_REQUIRED", "uniform_source_scale": factor,
         "settings": settings, "native_gif_duration_ms": duration, "game_duration_ms": count * delay,
     }
+    if evidence is not None:
+        report["gif_evidence"] = evidence
     _write(output, payloads, "comparison.json", report)
     return report
 
@@ -320,9 +401,11 @@ def main():
             _write(args.output, {}, "video-poses.json", report)
         elif args.command == "prepare":
             intake = read_json(args.input)
-            hashes = intake["frame_sha256"] if "durations_ms" in intake else intake["selection"]["frame_sha256"]
+            gif = intake.get("schema") == "manual_chatgpt_gif_intake_v1" or "durations_ms" in intake
+            hashes = intake["frame_sha256"] if gif else intake["selection"]["frame_sha256"]
             report = prepare(intake["frame_paths"], args.output, count=args.frames,
-                             durations=intake.get("durations_ms"), expected_hashes=hashes)
+                             durations=intake.get("durations_ms"), expected_hashes=hashes,
+                             intake_path=args.input if gif else None)
         else:
             report = render(args.source, args.input, read_json(args.settings), args.output)
     except (OSError, ValueError, KeyError, TypeError) as error:

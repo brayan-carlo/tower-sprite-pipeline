@@ -10,6 +10,7 @@ import io
 from pathlib import Path
 
 from PIL import Image, UnidentifiedImageError
+from pillow_compat import image_pixels
 
 from native_components import analyze_components, apply_component_review
 from sheet_workflow_state import WorkflowError, encoded, sha_file
@@ -47,7 +48,7 @@ def validate_source(path):
         raise WorkflowError('SOURCE_EMPTY')
     if histogram[0] < image.width * image.height * .01:
         raise WorkflowError('SOURCE_ALPHA_REQUIRED')
-    for red, green, blue, alpha in image.get_flattened_data():
+    for red, green, blue, alpha in image_pixels(image):
         if alpha >= 16 and min(red, blue) - green > 8:
             raise WorkflowError('SOURCE_KEY_COLLISION')
     return image.size
@@ -64,7 +65,7 @@ def pixel_sha256(path):
 
 
 def _difference_matte(image):
-    pixels = list(image.get_flattened_data())
+    pixels = list(image_pixels(image))
     width, height = image.size
     border = [pixels[x][:3] for x in range(width)]
     border += [pixels[(height-1)*width+x][:3] for x in range(width)]

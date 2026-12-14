@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from PIL import Image, ImageChops, ImageDraw
+from pillow_compat import image_pixels
 
 
 RGBA = tuple[int, int, int, int]
@@ -493,7 +494,7 @@ def _require_mask_image(image, size: tuple[int, int]) -> Image.Image:
 def _binary_ownership(image: Image.Image, size: tuple[int, int]) -> Image.Image:
     channel = _require_mask_image(image, size)
     binary = Image.new("L", size, 0)
-    binary.putdata([255 if value else 0 for value in channel.get_flattened_data()])
+    binary.putdata([255 if value else 0 for value in image_pixels(channel)])
     return binary
 
 
@@ -524,7 +525,7 @@ def master_rgba_palette(master: Image.Image) -> frozenset[RGBA]:
     ):
         _palette_blocked()
     return frozenset(
-        pixel for pixel in master.get_flattened_data() if pixel[3] != 0
+        pixel for pixel in image_pixels(master) if pixel[3] != 0
     )
 
 
@@ -651,7 +652,7 @@ def repair_out_of_bounds_count(repair_mask: Image.Image, effective_mask: Image.I
     return sum(
         1
         for repair_value, effective_value in zip(
-            repair.get_flattened_data(), effective.get_flattened_data()
+            image_pixels(repair), image_pixels(effective)
         )
         if repair_value != 0 and effective_value == 0
     )
@@ -669,7 +670,7 @@ def overlap_count(left: Image.Image, right: Image.Image) -> int:
     return sum(
         1
         for left_value, right_value in zip(
-            left_ownership.get_flattened_data(), right_ownership.get_flattened_data()
+            image_pixels(left_ownership), image_pixels(right_ownership)
         )
         if left_value != 0 and right_value != 0
     )
@@ -887,7 +888,7 @@ def occluded_joint_bridge_exists(
             return {
                 (index % image.width, index // image.width)
                 for index, alpha in enumerate(
-                    image.getchannel("A").get_flattened_data()
+                    image_pixels(image.getchannel("A"))
                 )
                 if alpha != 0
             }
@@ -1106,7 +1107,7 @@ def repair_joint_gaps(
         return JointRepairResult(
             image=result,
             repair_mask=repair_mask,
-            repaired_pixel_count=sum(value != 0 for value in repair_mask.get_flattened_data()),
+            repaired_pixel_count=sum(value != 0 for value in image_pixels(repair_mask)),
             used_rgba=frozenset(used_rgba),
             joint_statuses=joint_statuses,
             joint_repair_pixel_counts=joint_repair_pixel_counts,

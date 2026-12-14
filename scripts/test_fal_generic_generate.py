@@ -436,6 +436,7 @@ class FalGenericTransportTests(unittest.TestCase):
             "generic_sprite_pipeline.py",
             "generic_sprite_contract.py",
             "generic_sprite_images.py",
+            "pillow_compat.py",
         ):
             source = self.SCRIPT.with_name(name)
             (staging / name).write_bytes(source.read_bytes())

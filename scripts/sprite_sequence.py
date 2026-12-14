@@ -16,6 +16,7 @@ import re
 import tempfile
 
 from PIL import GifImagePlugin, Image, ImageDraw
+from pillow_compat import image_pixels
 
 import generic_sprite_workflow as workflow
 from native_exports import safe_path
@@ -90,7 +91,7 @@ def _indexed(rgba):
         left, top, right, bottom = bounds
         for y in range(top, bottom, 64):
             strip = rgba.crop((left, y, right, min(y + 64, bottom)))
-            pixels = strip.get_flattened_data() if hasattr(strip, 'get_flattened_data') else strip.getdata()
+            pixels = image_pixels(strip)
             indexed.paste(Image.frombytes('P', strip.size, bytes(map(indices.__getitem__, pixels))), (left, y))
     palette = [channel for color in visible for channel in color[:3]]
     indexed.putpalette(palette + [0] * (768 - len(palette)))

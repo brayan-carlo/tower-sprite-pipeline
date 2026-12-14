@@ -9,6 +9,7 @@ import tempfile
 import unittest
 
 from PIL import Image, ImageDraw
+from pillow_compat import image_pixels
 from sheet_workflow_state import WorkflowError
 
 
@@ -150,8 +151,8 @@ class NativeImagesTests(unittest.TestCase):
         secondary = [c for c in components['frames'][0]['components'] if not c['primary']]
         self.assertEqual([(c['pixels'], c['visible_pixels']) for c in secondary], [(36, 0)])
         with Image.open(result['paths']['alpha']) as alpha, Image.open(result['paths']['registered']) as registered:
-            self.assertEqual(Counter(p for p in alpha.get_flattened_data() if p[3]),
-                             Counter(p for p in registered.get_flattened_data() if p[3]))
+            self.assertEqual(Counter(p for p in image_pixels(alpha) if p[3]),
+                             Counter(p for p in image_pixels(registered) if p[3]))
         self.assertTrue(result['details']['registration']['strict_components'])
 
     def test_strict_preserves_faint_halo_beyond_old_crop_margin(self):
@@ -162,7 +163,7 @@ class NativeImagesTests(unittest.TestCase):
         image.save(path)
         result = self.strict_process(path, self.root/'out')
         with Image.open(result['paths']['registered']) as registered:
-            self.assertEqual(sum(p == (70, 80, 90, 1) for p in registered.get_flattened_data()), 77)
+            self.assertEqual(sum(p == (70, 80, 90, 1) for p in image_pixels(registered)), 77)
         report = json.loads(Path(result['paths']['components_report']).read_text('utf-8'))
         self.assertEqual(len(report['frames'][0]['components']), 1)
 
