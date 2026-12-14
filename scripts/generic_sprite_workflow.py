@@ -18,7 +18,7 @@ import uuid
 from PIL import Image
 from sheet_images import assemble_sheet, consistency_diagnostics, SheetImageError, VIDEO_SCALE_POLICY
 from sheet_video import prepare_source, sample_video, resolve_ffmpeg, VideoError
-from sheet_workflow_state import WorkflowError, atomic_json, encoded, new_or_identical, read_json, run_lock, scope_sha, sha_file
+from sheet_workflow_state import WorkflowError, atomic_json, encoded, new_or_identical, read_json, run_lock, scope_sha, sha_file, sync_directory
 from sprite_runtime import resolve_node as _node_exe, transport_environment
 import sprite_task_ledger as task_ledger
 import action_video_review as motion_review
@@ -543,7 +543,7 @@ def _repair_reservation_mirrors(path,m):
     if changed:atomic_json(path,m)
 
 
-def _load(path,*,recover_bind=False,allow_reservation_lag=False):
+def _read_scope(path):
     path=Path(path).expanduser().resolve();root=path.parent
     installed=Path.home()/'.codex/skills'
     if root==SKILL_ROOT or SKILL_ROOT in root.parents or root==installed or installed in root.parents:raise WorkflowError('WORKSPACE_NOT_ALLOWED')
@@ -551,6 +551,55 @@ def _load(path,*,recover_bind=False,allow_reservation_lag=False):
     if (root/'scope.sha256').read_text().strip()!=scope_sha(scope) or m.get('authorization_scope_sha256')!=scope_sha(scope) or m.get('request')!=scope.get('request') or m.get('authorization')!=scope.get('authorization') or m.get('source')!=scope.get('source') or m.get('run_id')!=scope.get('run_id'):raise WorkflowError('SCOPE_TAMPERED')
     if m.get('schema_version')!=3 or not isinstance(m.get('attempts'),list):raise WorkflowError('STATE_INVALID')
     if m.get('derivation')!=scope.get('derivation'):raise WorkflowError('SCOPE_TAMPERED')
+    return path,m,scope
+
+
+def _checked_attempt_dirs(root, m, task, pending):
+    """Only a matching, registered intent can explain one extra empty directory."""
+    records = {item['attempt_id']: item for item in task['attempts'].values() if item['run_id'] == m['run_id']}
+    expected = set()
+    for number, attempt in enumerate(m['attempts'], 1):
+        name = f'attempt-{number:02d}'
+        expected.add(name)
+        identity = m['run_id'] + ':' + name
+        record = records.pop(identity, None)
+        if (not record or attempt.get('attempt_id') != identity
+                or attempt.get('strategy_sha256') != record['strategy_sha256']
+                or attempt.get('intent_sha256') != record.get('intent_sha256')):
+            raise WorkflowError('ATTEMPT_LEDGER_TAMPERED')
+    if pending is not None:
+        if (not isinstance(pending, dict) or 'feedback' not in pending or 'correction' not in pending
+                or pending.get('feedback') is not None and not isinstance(pending['feedback'], str)
+                or not m['attempts'] and (pending['feedback'] is not None or pending['correction'] is not None
+                                          or m['state'] not in ('INITIALIZED', 'BLOCKED', 'RUNTIME_REQUIRED'))
+                or m['attempts'] and m['state'] not in ASSEMBLED | {motion_review.REJECTED, 'TECHNICAL_REJECTED',
+                                                                     'REMOTE_REJECTED', 'FAILED', 'CANCELLED'}
+                or encoded(pending) != encoded(_attempt_intent(m, pending['feedback'], pending['correction']))):
+            raise WorkflowError('ATTEMPT_LEDGER_TAMPERED')
+        record = records.pop(pending['attempt_id'], None)
+        name = f"attempt-{pending['index']:02d}"
+        directory = root / name
+        if (record and (record.get('intent_sha256') != pending['sha256'] or record.get('plan_operation_ids')
+                        or record.get('review') or record.get('raw_review_policy') != pending['raw_review_policy'])
+                or any(pending['attempt_id'] + ':' + role in task['operations'] for role in ('primary', 'cleanup'))):
+            raise WorkflowError('ATTEMPT_LEDGER_TAMPERED')
+        if directory.exists():
+            if (not record or not directory.is_dir() or directory.is_symlink() or directory.resolve() != directory
+                    or any(directory.iterdir())):
+                raise WorkflowError('ATTEMPT_LEDGER_TAMPERED')
+            expected.add(name)
+    actual = list(root.glob('attempt-*'))
+    if (records or {p.name for p in actual} != expected
+            or any(not p.is_dir() or p.is_symlink() or p.resolve() != p for p in actual)):
+        raise WorkflowError('ATTEMPT_LEDGER_TAMPERED')
+
+
+def _load(path,*,recover_bind=False,allow_reservation_lag=False,allow_pending=False):
+    path,m,scope=_read_scope(path);root=path.parent
+    if 'pending_attempt' in m and (not _managed(m) or m.get('derivation') or m.get('mode') != 'whole_sheet'
+            or m['request'].get('route') not in ('sheet', 'video') or not isinstance(m['pending_attempt'], dict)):
+        raise WorkflowError('ATTEMPT_LEDGER_TAMPERED')
+    pending = m.pop('pending_attempt', None)
     if 'background_layer_scope' in m['request']:
         from background_provider import verify_scope
         verify_scope(m)
@@ -580,9 +629,12 @@ def _load(path,*,recover_bind=False,allow_reservation_lag=False):
     if m['request'].get('view_guides') and not m.get('derivation'):
         guides.verify_snapshots(root, m['request'])
     managed=_managed(scope)
-    if managed:task=_task_state(path,m,recover_bind=recover_bind)
-    dirs=sorted(root.glob('attempt-*'))
-    if len(dirs)!=len(m['attempts']) or len(dirs)>m['authorization']['max_generation_attempts']:raise WorkflowError('ATTEMPT_LEDGER_TAMPERED')
+    if managed:task=_task_state(path,m,recover_bind=recover_bind and pending is None)
+    if managed and not m.get('derivation'):
+        _checked_attempt_dirs(root, m, task, pending)
+    elif len(list(root.glob('attempt-*'))) != len(m['attempts']):
+        raise WorkflowError('ATTEMPT_LEDGER_TAMPERED')
+    if len(m['attempts'])>m['authorization']['max_generation_attempts']:raise WorkflowError('ATTEMPT_LEDGER_TAMPERED')
     for i,a in enumerate(m['attempts'],1):
         if a['index']!=i:raise WorkflowError('ATTEMPT_LEDGER_TAMPERED')
         if managed:
@@ -650,6 +702,12 @@ def _load(path,*,recover_bind=False,allow_reservation_lag=False):
             if (any(live.get(k)!=parent.get(k) for k in ('run_id','source','request','authorization_scope_sha256','visual_review','state'))
                     or _review_target(live)!=_review_target(parent)):
                 raise WorkflowError('ALIGNMENT_PROOF_INVALID')
+    if pending is not None:
+        if m['state'] in ASSEMBLED:
+            _verify_visual_state(m)
+        if not allow_pending:
+            raise WorkflowError('ATTEMPT_RECOVERY_REQUIRED')
+        m['pending_attempt'] = pending
     return path,m
 
 def _verify_artifacts(m):
@@ -672,7 +730,9 @@ def inspect(manifest_path):
         path,m=_load(manifest_path)
         if m['state'] in ASSEMBLED:_verify_visual_state(m)
         return _result(m['state'],path,m,m.get('block_reason'),m.get('retry_safe',False))
-    except (OSError,ValueError,KeyError,TypeError) as e:return _result(path=manifest_path,reason=getattr(e,'code','STATE_INVALID'))
+    except (OSError,ValueError,KeyError,TypeError) as e:
+        reason=getattr(e,'code','STATE_INVALID')
+        return _result(path=manifest_path,reason=reason,retry=reason=='ATTEMPT_RECOVERY_REQUIRED')
 
 
 def _visual_context(m):
@@ -1215,27 +1275,92 @@ def _generation_descriptor(request,source_sha256):
         conditioning='single_source',inputs=[dict(role='source',sha256=source_sha256)])
 
 
-def _new_attempt(path,m,feedback,correction=None):
+def _attempt_prompt(m, feedback):
     index=len(m['attempts'])+1
     if index>m['authorization']['max_generation_attempts']:raise WorkflowError('ATTEMPT_LIMIT_REACHED')
     prompt = _prompt(m['request'],feedback)
     if (len(prompt.encode('utf-16-le')) // 2 > 10000 or
             m['request'].get('video_model') in (video_models.KLING_3, video_models.KLING_26) and len(prompt) > 2500):
         raise WorkflowError('PROMPT_TOO_LONG')
-    identity={}
-    if _managed(m):
-        task=_task_state(path,m);allowed=task['authorization']['allowed_operations']
-        if not {'provider_animation','alpha_edge_cleanup'}.issubset(allowed):raise WorkflowError('OPERATION_NOT_AUTHORIZED')
-        attempt_id=m['run_id']+f':attempt-{index:02d}';q=m['request']
-        descriptor=_generation_descriptor(q,m['source']['sha256'])
-        policy = q.get('sheet_review_policy')
-        if motion_review.applies(m):
-            policy = q['motion_profile']['schema']
-        strategy=task_ledger.begin_attempt(m['request']['task_ref']['task_manifest'],m['run_id'],attempt_id,descriptor,m['authorization']['max_generation_attempts'],correction,raw_review_policy=policy)
-        identity=dict(attempt_id=attempt_id,strategy_sha256=strategy,correction=correction)
-    directory=path.parent/f'attempt-{index:02d}';directory.mkdir()
-    m.pop('visual_review',None);m.pop('consistency',None)
-    a={'index':index,'feedback':feedback,'prompt':prompt,'jobs':{},'diagnoses':[],**identity};m['attempts'].append(a);_save(path,m,'GENERATING');return a
+    return index, prompt
+
+
+def _attempt_intent(m, feedback, correction):
+    index, prompt = _attempt_prompt(m, feedback)
+    request = m['request']
+    policy = request['motion_profile']['schema'] if motion_review.applies(m) else request.get('sheet_review_policy')
+    intent = dict(schema='sprite_attempt_intent_v1', run_id=m['run_id'], task_ref=request['task_ref'],
+                  scope_sha256=m['authorization_scope_sha256'], previous_manifest_sha256=scope_sha(m),
+                  index=index, attempt_id=m['run_id'] + f':attempt-{index:02d}',
+                  descriptor=_generation_descriptor(request, m['source']['sha256']),
+                  max_attempts=m['authorization']['max_generation_attempts'], raw_review_policy=policy,
+                  feedback=feedback, prompt=prompt, correction=correction)
+    return dict(intent, sha256=scope_sha(intent))
+
+
+def _publish_attempt(path, m, attempt):
+    m.pop('visual_review', None)
+    m.pop('consistency', None)
+    if m['attempts']:
+        m.update(artifact_paths={}, artifact_hashes={})
+    m['attempts'].append(attempt)
+    _save(path, m, 'GENERATING')
+    sync_directory(path.parent)
+    return attempt
+
+
+def _commit_attempt(path, m, *, recovering):
+    intent = m.pop('pending_attempt')
+    directory = path.parent / f"attempt-{intent['index']:02d}"
+    if scope_sha(m) != intent['previous_manifest_sha256']:
+        raise WorkflowError('ATTEMPT_LEDGER_TAMPERED')
+    task_path = intent['task_ref']['task_manifest']
+    try:
+        # An interrupted event publication replays the exact same identity and commitment.
+        strategy = task_ledger.begin_attempt(task_path, m['run_id'], intent['attempt_id'], intent['descriptor'],
+            intent['max_attempts'], intent['correction'], raw_review_policy=intent['raw_review_policy'],
+            intent_sha256=intent['sha256'])
+    except WorkflowError:
+        # A refused new revision (e.g. missing evidence) must remain correctable.
+        # Never discard a durable event or replace a previously interrupted intent.
+        if not recovering and not directory.exists():
+            task = _task_state(path, m)
+            if (not any(a['attempt_id'] == intent['attempt_id'] for a in task['attempts'].values())
+                    and read_json(path) == dict(m, pending_attempt=intent)):
+                atomic_json(path, m)
+                sync_directory(path.parent)
+        raise
+    if not recovering or not directory.exists():
+        directory.mkdir()
+    if directory.is_symlink() or directory.resolve() != directory or any(directory.iterdir()):
+        raise WorkflowError('ATTEMPT_LEDGER_TAMPERED')
+    sync_directory(path.parent)
+    attempt = {key: intent[key] for key in ('index', 'attempt_id', 'feedback', 'prompt', 'correction')}
+    attempt.update(strategy_sha256=strategy, intent_sha256=intent['sha256'], jobs={}, diagnoses=[])
+    return _publish_attempt(path, m, attempt)
+
+
+def _new_attempt(path,m,feedback,correction=None):
+    if not _managed(m):
+        index, prompt = _attempt_prompt(m, feedback)
+        (path.parent / f'attempt-{index:02d}').mkdir()
+        return _publish_attempt(path, m, dict(index=index, feedback=feedback, prompt=prompt, jobs={}, diagnoses=[]))
+    task = _task_state(path, m)
+    if not {'provider_animation','alpha_edge_cleanup'}.issubset(task['authorization']['allowed_operations']):
+        raise WorkflowError('OPERATION_NOT_AUTHORIZED')
+    _checked_attempt_dirs(path.parent, m, task, None)
+    if scope_sha(read_json(path)) != scope_sha(m):
+        raise WorkflowError('ATTEMPT_LEDGER_TAMPERED')
+    intent = _attempt_intent(m, feedback, correction)
+    staged = dict(m, pending_attempt=intent)
+    # read_json must still be able to recover the run if the caller supplied
+    # oversized correction evidence and the ledger has not validated it yet.
+    if len(encoded(staged)) > 5 * 1024 * 1024:
+        raise WorkflowError('TASK_SCHEMA_INVALID')
+    atomic_json(path, staged)
+    sync_directory(path.parent)
+    m['pending_attempt'] = intent
+    return _commit_attempt(path, m, recovering=False)
 
 def _video_input(request, prompt):
     model = video_models.video_model(request)
@@ -1490,6 +1615,9 @@ def _finish_sheet_assembly_failure(path, m, attempt):
 def _drive(path,m,transport,poll_seconds):
     _reconcile_reviews(path,m)
     if m['state'] in ASSEMBLED:_verify_visual_state(m);return _result(m['state'],path,m)
+    terminal = _terminal_primary(path, m)
+    if terminal:
+        return terminal
     reviewer = _raw_reviewer(m)
     if reviewer and m['attempts']:
         current = m['attempts'][-1]
@@ -1532,7 +1660,7 @@ def _drive(path,m,transport,poll_seconds):
                 source = Path(a['prepared']['path'])
                 _save(path,m)
         primary=_job(path,m,a,'primary',source);response=_run_job(path,m,primary,transport,deadline)
-        if response.get('state')!='DOWNLOADED':return _job_result(path,m,response)
+        if response.get('state')!='DOWNLOADED':return _terminal_primary(path,m) or _job_result(path,m,response)
         raw=_verified_raw(primary)
         if q.get('guide_generation') == 'single_pose_v1':
             _release_cleanup(path,m,a,f'{raw}#sha256={sha_file(raw)};single_pose_review')
@@ -1606,6 +1734,47 @@ def _drive(path,m,transport,poll_seconds):
             if _managed(m):
                 _release_cleanup(path,m,a,f'{m["artifact_paths"]["qa_report"]}#sha256={sha_file(m["artifact_paths"]["qa_report"])};assembled_alpha_verified;artifact_set={_review_target(m)}')
             return _save(path,m,READY)
+
+
+def _terminal_primary(path, m):
+    """Close a known failed primary without polling it or spending its deferred cleanup."""
+    if not _managed(m) or not m['attempts'] or m.get('derivation'):
+        return None
+    attempt = m['attempts'][-1]
+    job = attempt['jobs'].get('primary')
+    if not job:
+        return None
+    task = _task_state(path, m)
+    primary = task['operations'].get(job['operation_id'])
+    if not primary or not primary['outcomes'] or not primary.get('provider_request_id'):
+        return None
+    outcome = primary['outcomes'][-1]
+    state = {'failed':'FAILED', 'cancelled':'CANCELLED', 'rejected':'REMOTE_REJECTED'}.get(outcome['status'])
+    if not state:
+        return None
+    known = primary['provider_request_id']
+    state_path = Path(job['path']) / 'job-state.json'
+    durable = read_json(state_path)
+    evidence = f'{state_path}#sha256={sha_file(state_path)}'
+    if (primary['kind'] != 'provider_animation' or not primary['submission_started']
+            or primary['status'] != 'committed' or outcome['provider_request_id'] != known
+            or outcome['evidence'] != evidence or job.get('request_id') not in (None, known)
+            or durable.get('request_id') != known or durable.get('state') != state
+            or durable.get('config_sha256') != primary['execution_binding']['config_sha256']):
+        raise WorkflowError('TASK_CONTEXT_CONFLICT')
+    cleanup = task['operations'].get(attempt['attempt_id'] + ':cleanup')
+    if cleanup and cleanup['status'] == 'held':
+        directory = state_path.parent.parent / 'cleanup'
+        if (cleanup['kind'] != 'alpha_edge_cleanup' or cleanup['attempt_key'] != primary['attempt_key']
+                or cleanup.get('deferred_config', {}).get('primary_operation_id') != primary['operation_id']
+                or cleanup['submission_started'] or cleanup.get('provider_request_id') or cleanup['outcomes']
+                or 'cleanup' in attempt['jobs'] or directory.exists() or directory.is_symlink()):
+            raise WorkflowError('TASK_CONTEXT_CONFLICT')
+        _release_cleanup(path, m, attempt, evidence)
+    if job['state'] != state or job.get('request_id') != known or m['state'] != state:
+        job.update(state=state, request_id=known)
+        return _save(path, m, state, durable.get('block_reason'))
+    return _result(state, path, m, m.get('block_reason'))
 
 
 def _release_cleanup(path,m,a,evidence):
@@ -1687,15 +1856,24 @@ def _create_run(prepared,poll,transport,*,defer_start=False):
             new_or_identical(root / MAP_SNAPSHOT, prepared['background_map_snapshot'])
         scope={'run_id':run_id,'source':{'path':str(source),'sha256':sha_file(source),'original_path':str(prepared['source'])},'request':prepared['request'],'authorization':prepared['authorization']}
         new_or_identical(root/'scope.json',encoded(scope));new_or_identical(root/'scope.sha256',(scope_sha(scope)+'\n').encode())
-        m={'schema_version':3,'mode':'whole_sheet',**scope,'authorization_scope_sha256':scope_sha(scope),'attempts':[],'estimates':{'type':'conservative_operational_reservations','provider_billing_guarantee':False},'state':'INITIALIZED','artifact_paths':{},'defaults_notice':f"{prepared['request']['frames']} frame(s), {prepared['request']['frame_ms']} ms per frame, {prepared['request']['canvas'][0]} x {prepared['request']['canvas'][1]} canvas."};path=root/'run-manifest.json';atomic_json(path,m)
-        if _managed(m):_task_state(path,m,recover_bind=True)
-        if defer_start:
-            return _result('INITIALIZED',path,m)
-        with run_lock(root):return _drive(path,m,transport or _transport,poll)
+        m={'schema_version':3,'mode':'whole_sheet',**scope,'authorization_scope_sha256':scope_sha(scope),'attempts':[],'estimates':{'type':'conservative_operational_reservations','provider_billing_guarantee':False},'state':'INITIALIZED','artifact_paths':{},'defaults_notice':f"{prepared['request']['frames']} frame(s), {prepared['request']['frame_ms']} ms per frame, {prepared['request']['canvas'][0]} x {prepared['request']['canvas'][1]} canvas."}
+        path=root/'run-manifest.json'
+        with run_lock(root):
+            atomic_json(path,m)
+            try:
+                if _managed(m):_task_state(path,m,recover_bind=True)
+                if defer_start:
+                    return _result('INITIALIZED',path,m)
+                return _drive(path,m,transport or _transport,poll)
+            except Exception as error:
+                code=getattr(error,'code','WORKFLOW_INTERRUPTED')
+                if code=='RUN_LOCKED' or read_json(path)!=m:
+                    raise
+                state='RUNTIME_REQUIRED' if code in {'RUNTIME_REQUIRED','NODE_RUNTIME_REQUIRED'} else 'BLOCKED'
+                return _save(path,m,state,code,code=='WORKFLOW_INTERRUPTED')
     except Exception as e:
         code=getattr(e,'code','WORKFLOW_INTERRUPTED');state='RUNTIME_REQUIRED' if code in {'RUNTIME_REQUIRED','NODE_RUNTIME_REQUIRED'} else 'BLOCKED'
-        if path and m:return _save(path,m,state,code,code=='WORKFLOW_INTERRUPTED')
-        return _result(state,path,m,code)
+        return _result(state,path,m,code,code=='WORKFLOW_INTERRUPTED')
 
 
 def _generate_legacy(options:dict,*,transport=None)->dict:
@@ -1825,6 +2003,13 @@ def generate(options:dict,*,transport=None)->dict:
         if not {'provider_animation','alpha_edge_cleanup'}.issubset(task['authorization']['allowed_operations']):raise WorkflowError('OPERATION_NOT_AUTHORIZED')
         validated_task=task
         request = prepared['request']
+        # The first intent can precede the strategy event. Reopen that run instead
+        # of consuming a second slot while the caller is discovering its manifest.
+        for bound in task['runs'].values():
+            if bound['target_id'] == target['target_id'] and not bound.get('parent_run_id'):
+                existing = Path(bound['manifest_path'])
+                if existing.is_file() and 'pending_attempt' in read_json(existing):
+                    return inspect(existing)
         if options.get('max_cost_usd') is None:
             prepared['authorization']['max_cost_usd'] = float(task['cap_usd'])
         if implicit and task.get('runs'):
@@ -1884,13 +2069,16 @@ def resume(manifest_path,*,transport=None,poll_seconds=45)->dict:
     path=Path(manifest_path).expanduser().resolve();m=None
     try:
         poll=_poll(poll_seconds)
-        path,m=_load(path,recover_bind=True,allow_reservation_lag=True)  # Read/validate a recoverable mirror lag before locking.
+        path,m,_=_read_scope(path)  # Read-only until we own the run, including recovery of a missing bind.
         if m['request'].get('route')=='regional_video_inpaint_v1' and not m.get('derivation'):
             raise WorkflowError('REGIONAL_DRIVER_REQUIRED')
         if m['request'].get('route')=='endpoint_cycle_v1' and not m.get('derivation'):
             raise WorkflowError('ENDPOINT_DRIVER_REQUIRED')
         with run_lock(path.parent):
-            path,m=_load(path,allow_reservation_lag=True);_repair_reservation_mirrors(path,m)
+            path,m=_load(path,recover_bind=True,allow_reservation_lag=True,allow_pending=True)
+            if 'pending_attempt' in m:
+                _commit_attempt(path, m, recovering=True)
+            _repair_reservation_mirrors(path,m)
             return _drive(path,m,transport or _transport,poll)
     except Exception as e:
         code=getattr(e,'code','WORKFLOW_INTERRUPTED')
@@ -1902,15 +2090,17 @@ def revise(manifest_path,feedback,*,transport=None,poll_seconds=45,correction=No
     try:
         if not isinstance(feedback,str) or not 1<=len(feedback.strip())<=2000:raise WorkflowError('FEEDBACK_REQUIRED')
         poll=_poll(poll_seconds)
-        path,m=_load(path)  # Validate before creating a lock file; re-read under lock below.
+        path,m,_=_read_scope(path)
         if m['request'].get('route')=='regional_video_inpaint_v1' and not m.get('derivation'):
             raise WorkflowError('REGIONAL_DRIVER_REQUIRED')
         if m['request'].get('route')=='endpoint_cycle_v1' and not m.get('derivation'):
             raise WorkflowError('ENDPOINT_DRIVER_REQUIRED')
         with run_lock(path.parent):
-            path,m=_load(path)
-            _reconcile_reviews(path,m)
+            path,m=_load(path,allow_pending=True)
             if m.get('derivation'):raise WorkflowError('LOCAL_DERIVATION_REVISION_REQUIRED')
+            if 'pending_attempt' not in m:
+                _reconcile_reviews(path,m)
+                _terminal_primary(path, m)
             if m['state']=='SUBMISSION_STATUS_UNKNOWN':return _result(m['state'],path,m,m.get('block_reason'))
             if m['state'] not in ASSEMBLED|{motion_review.REJECTED,'TECHNICAL_REJECTED','REMOTE_REJECTED','FAILED','CANCELLED'}:raise WorkflowError('REVISION_REQUIRES_FINISHED_ATTEMPT')
             if m['state'] == motion_review.REJECTED:
@@ -1925,7 +2115,14 @@ def revise(manifest_path,feedback,*,transport=None,poll_seconds=45,correction=No
                 if correction['plan'].strip() not in feedback:
                     feedback += '\nCorrection plan: ' + correction['plan'].strip()
             if m['state'] in ASSEMBLED:_verify_visual_state(m)
-            _new_attempt(path,m,feedback.strip(),correction);m['artifact_paths']={};m['artifact_hashes']={};_save(path,m);return _drive(path,m,transport or _transport,poll)
+            if 'pending_attempt' in m:
+                intent = m['pending_attempt']
+                if (intent['feedback'], intent['correction']) != (feedback.strip(), correction):
+                    raise WorkflowError('ATTEMPT_LEDGER_TAMPERED')
+                _commit_attempt(path, m, recovering=True)
+            else:
+                _new_attempt(path,m,feedback.strip(),correction)
+            return _drive(path,m,transport or _transport,poll)
     except Exception as e:return _result(path=path,manifest=m,reason=getattr(e,'code','WORKFLOW_INTERRUPTED'))
 
 def main(argv=None):

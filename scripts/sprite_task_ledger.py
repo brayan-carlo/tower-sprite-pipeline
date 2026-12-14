@@ -25,6 +25,7 @@ _TERMINAL = ('completed', 'failed', 'cancelled', 'rejected')
 _OUTCOMES = ('accepted', 'pending', 'uncertain') + _TERMINAL
 _HEX = re.compile(r'^[0-9a-f]{64}$')
 _EVENT = re.compile(r'^[0-9]{8}\.json$')
+_MAX_JOURNAL_BYTES = 5 * 1024 * 1024
 _DESCRIPTOR_MODELS_V1 = dict(sheet=('fal-ai/nano-banana-2/edit',), video=KLING_MODELS | {H3},
                          alpha_edge_cleanup=('alpha_edge_cleanup',), body_x_alignment=('body_x_preserve_y_v1',),
                          native_motion_construction=('quadruped_two_stride', 'articulated_biped_walk', 'articulated_biped_planted_attack'))
@@ -1643,9 +1644,37 @@ def _import_reservations(state, entries):
     return dict(import_ids=[value['import_id'] for value in entries])
 
 
+def _dispatch_payload(payload, *, replay):
+    """Use one identity for routing and applying, after verifying the original event hash."""
+    def canonical(fields, *names):
+        if not isinstance(fields, dict):
+            return fields
+        for name in names:
+            if name in fields and isinstance(fields[name], str) and fields[name].strip() != fields[name]:
+                if not replay:
+                    _fail()
+                # Old journals may have harmless padding. Reapply every specialized
+                # guard to the normalized copy without editing the recorded event.
+                fields = dict(fields, **{name: _text(fields[name])})
+        return fields
+
+    payload = canonical(payload, 'run_id', 'attempt_id', 'operation_id', 'decision')
+    for key, names in (('run', ('run_id', 'parent_run_id')), ('source_attempt', ('run_id', 'attempt_id')),
+                       ('outcome', ('status',))):
+        if key in payload:
+            value = canonical(payload[key], *names)
+            if value is not payload[key]:
+                payload = dict(payload, **{key: value})
+    if isinstance(payload.get('operations'), list):
+        operations = [canonical(item, 'operation_id') for item in payload['operations']]
+        payload = dict(payload, operations=operations)
+    return payload
+
+
 def _apply(state, kind, payload):
     attempt = None
     if isinstance(payload, dict):
+        payload = _dispatch_payload(payload, replay=state.get('_replaying_events', False))
         if 'run_id' in payload and 'attempt_id' in payload and isinstance(payload['run_id'], str) and isinstance(payload['attempt_id'], str):
             attempt = state['attempts'].get(_digest(dict(run_id=payload['run_id'], attempt_id=payload['attempt_id'])))
         elif isinstance(payload.get('operation_id'), str):
@@ -1716,7 +1745,8 @@ def _apply_core(state, kind, payload):
         return run
     if kind == 'begin_attempt':
         _keys(payload, ('run_id', 'attempt_id', 'effective_descriptor', 'max_attempts', 'correction'),
-              ('source_attempt', 'strategy_scope', 'endpoint_plan_sha256', 'regional_plan_sha256', 'raw_review_policy'))
+              ('source_attempt', 'strategy_scope', 'endpoint_plan_sha256', 'regional_plan_sha256', 'raw_review_policy',
+               'intent_sha256'))
         run_id, attempt_id = _text(payload['run_id']), _text(payload['attempt_id'])
         run = _run(state, run_id)
         descriptor = _descriptor(payload['effective_descriptor'], state['targets'][run['target_id']])
@@ -1805,6 +1835,10 @@ def _apply_core(state, kind, payload):
             _fail('TASK_STRATEGY_COLLISION')
         attempt = dict(run_id=run_id, attempt_id=attempt_id, strategy_sha256=strategy_sha,
                        correction=correction, source_attempt=source_attempt)
+        if 'intent_sha256' in payload:
+            if descriptor['route'] not in ('sheet', 'video'):
+                _fail('TASK_POLICY_UNSUPPORTED')
+            attempt['intent_sha256'] = _sha(payload['intent_sha256'])
         if 'guide_inputs' in descriptor:
             attempt['guide_inputs'] = descriptor['guide_inputs']
         if (descriptor.get('schema') in _VIEW_SCHEMAS) != (payload.get('raw_review_policy') == _VIEW_POLICY):
@@ -1827,7 +1861,8 @@ def _apply_core(state, kind, payload):
             attempt.update(endpoint_plan_sha256=plan_commitment, scope_sha256=run['scope_sha256'])
         old = state['attempts'].get(key)
         if old:
-            if ((old.get('raw_review_policy') in ('opaque_sheet_v1', _CONTINUOUS_POLICY) and 'raw_review_policy' not in attempt)
+            if (old.get('intent_sha256') != attempt.get('intent_sha256')
+                    or (old.get('raw_review_policy') in ('opaque_sheet_v1', _CONTINUOUS_POLICY) and 'raw_review_policy' not in attempt)
                     or any(old.get(name) != value for name, value in attempt.items())):
                 _fail('TASK_STRATEGY_COLLISION')
             if _seedream_descriptor(descriptor):
@@ -2123,8 +2158,15 @@ def _apply_core(state, kind, payload):
     _fail('TASK_JOURNAL_CORRUPT')
 
 
+def _journal_bytes(value):
+    data = encoded(value)
+    if len(data) > _MAX_JOURNAL_BYTES:
+        _fail()
+    return data
+
+
 def _read(path):
-    if path.is_symlink() or not path.is_file() or path.stat().st_size > 5 * 1024 * 1024:
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > _MAX_JOURNAL_BYTES:
         _fail('TASK_JOURNAL_CORRUPT')
     try:
         def pairs(items):
@@ -2242,20 +2284,19 @@ def _mutate(task_manifest, kind, payload):
         result = _apply(state, kind, payload)
         if kind == 'increase_budget':
             payload = dict(authorization=result)
-        bounded_endpoint = any(_endpoint_attempt(state, attempt) or _regional_attempt(state, attempt) for attempt in state['attempts'].values())
-        if (kind in ('import_task_history', 'increase_budget') or bounded_endpoint) and state != before:
+        # Measure the exact UTF-8 event, including its envelope, before even repairing
+        # a stale head. A rejected write must leave the entire journal unchanged.
+        if state != before:
             content = dict(sequence=tail['sequence'] + 1, previous_sha256=tail['event_sha256'], kind=kind, payload=payload)
-            if len(encoded(dict(**content, sha256=_digest(content)))) > 5 * 1024 * 1024:
-                _fail()
+            event = dict(**content, sha256=_digest(content))
+            event_bytes = _journal_bytes(event)
         if tail != head:
             # A process may have exited immediately after linking the event.
             sync_directory(events_dir)
             atomic_json(path.parent / 'head.json', tail)
         if state == before:
             return copy.deepcopy(result)
-        content = dict(sequence=tail['sequence'] + 1, previous_sha256=tail['event_sha256'], kind=kind, payload=payload)
-        event = dict(**content, sha256=_digest(content))
-        new_or_identical(events_dir / f"{content['sequence']:08d}.json", encoded(event), staging_dir=path.parent)
+        new_or_identical(events_dir / f"{content['sequence']:08d}.json", event_bytes, staging_dir=path.parent)
         atomic_json(path.parent / 'head.json', dict(sequence=content['sequence'], event_sha256=event['sha256'],
                                                    authorization_sha256=tail['authorization_sha256']))
         return copy.deepcopy(result)
@@ -2272,16 +2313,17 @@ def create_task(output_root, authorization, targets, *, historical_import=None):
     installed = Path(__file__).resolve().parents[1]
     if root.resolve().is_relative_to(installed):
         _fail('TASK_OUTPUT_INVALID')
-    root.mkdir(parents=True, exist_ok=True)
-    directory = root / ('sprite-task-' + uuid.uuid4().hex)
-    directory.mkdir()
-    (directory / 'events').mkdir()
     seal = _digest(sealed)
     manifest = dict(schema='sprite_task_ledger_v1', authorization=authorization, targets=targets, authorization_sha256=seal)
     if historical_import is not None:
         manifest['historical_import'] = sealed['historical_import']
+    manifest_bytes = _journal_bytes(manifest)
+    root.mkdir(parents=True, exist_ok=True)
+    directory = root / ('sprite-task-' + uuid.uuid4().hex)
+    directory.mkdir()
+    (directory / 'events').mkdir()
     path = directory / 'task.json'
-    new_or_identical(path, encoded(manifest))
+    new_or_identical(path, manifest_bytes)
     atomic_json(directory / 'head.json', dict(sequence=0, event_sha256=seal, authorization_sha256=seal))
     new_or_identical(directory / '.run.lock', b'0')
     return dict(task_manifest=str(path), task_id=authorization['task_id'], authorization_sha256=seal)
@@ -2330,7 +2372,7 @@ def bind_run(task_manifest, run):
 
 def begin_attempt(task_manifest, run_id, attempt_id, effective_descriptor, max_attempts=2, correction=None, *,
                   source_attempt=None, strategy_scope='target', endpoint_plan_sha256=None, regional_plan_sha256=None,
-                  raw_review_policy=None):
+                  raw_review_policy=None, intent_sha256=None):
     if isinstance(effective_descriptor, dict) and effective_descriptor.get('schema') == _VIEW_SCHEMA and 'guide_inputs' not in effective_descriptor:
         _fail('TASK_SOURCE_MISMATCH')
     payload = dict(run_id=run_id, attempt_id=attempt_id, effective_descriptor=effective_descriptor,
@@ -2343,6 +2385,8 @@ def begin_attempt(task_manifest, run_id, attempt_id, effective_descriptor, max_a
         payload['regional_plan_sha256'] = regional_plan_sha256
     if raw_review_policy is not None:
         payload['raw_review_policy'] = raw_review_policy
+    if intent_sha256 is not None:
+        payload['intent_sha256'] = intent_sha256
     return _mutate(task_manifest, 'begin_attempt', payload)
 
 
