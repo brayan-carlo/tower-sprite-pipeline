@@ -1,9 +1,11 @@
 """Check that a moving part crosses a real opaque foreground and remains visible in its opening."""
+from hashlib import sha256
+
 import numpy as np
 from PIL import Image
 
 from turret_combat import DIRECTIONS, PHASES
-from turret_workflow import Package, compose_tower, pose_at
+from turret_workflow import Package, compose_pose
 
 
 def _box(box,size):
@@ -13,11 +15,26 @@ def _box(box,size):
     return tuple(box)
 
 
-def _poses(spec, rule):
+def _poses(package, rule, directions):
+    spec = package.spec
     if "poses" not in rule:
-        for direction in DIRECTIONS:
+        fingerprints = {}
+        for direction in directions:
             for phase in PHASES:
-                yield direction, phase, spec["timing_ms"][phase] // 2
+                seen = set()
+                for frame, pose in enumerate(spec["views"][direction][phase], 1):
+                    name = pose["file"]
+                    if name not in fingerprints:
+                        fingerprints[name] = sha256(package.images[name].tobytes()).digest()
+                    ammo = None
+                    if pose["loaded"]:
+                        angle = pose.get("ammo_angle", DIRECTIONS.index(direction) * 45)
+                        ammo = (tuple(pose["socket"]), pose.get("ammo_scale", 1),
+                                angle % 360 if spec["projectile"]["rotates"] else 0)
+                    key = (fingerprints[name], ammo)
+                    if key not in seen:
+                        seen.add(key)
+                        yield direction, phase, frame, pose
         return
     for entry in rule["poses"]:
         direction, phase, frame = entry["direction"], entry["phase"], entry["frame"]
@@ -26,7 +43,8 @@ def _poses(spec, rule):
         count = len(spec["views"][direction][phase])
         if type(frame) is not int or not 1 <= frame <= count:
             raise ValueError("Cuadro de oclusión fuera de la fase (el primero es 1)")
-        yield direction, phase, (frame - .5) * spec["timing_ms"][phase] / count
+        if direction in directions:
+            yield direction, phase, frame, spec["views"][direction][phase][frame - 1]
 
 
 def _fixed_foreground(spec, rule, tracks):
@@ -50,9 +68,8 @@ def _inspect_rule(package, rule, tracks):
     if track is None:
         raise ValueError(f"Pista de oclusión ausente: {rule['track']}")
     foreground, foreground_direction = _fixed_foreground(spec, rule, tracks)
-    poses = [(direction, phase, ms) for direction, phase, ms in _poses(spec, rule)
-             if track.get("direction", direction) == direction
-             and foreground_direction in (None, direction)]
+    directions = [d for d in DIRECTIONS if track.get("direction", d) == d and foreground_direction in (None, d)]
+    poses = list(_poses(package, rule, directions))
     sampled_frames = track["frames"] if poses else ()
     size = tuple(spec["size"])
     x, y, r, b = _box(rule["box"], size)
@@ -68,8 +85,7 @@ def _inspect_rule(package, rule, tracks):
         raw = np.asarray(package.images[name].getchannel("A"))
         target = raw[y:b, x:r]
         t = index * track["frame_ms"]
-        for direction, phase, ms in poses:
-            pose = pose_at(spec, direction, phase, ms)
+        for direction, phase, frame, pose in poses:
             front = np.asarray(package.images[foreground or pose["file"]].getchannel("A"), dtype=np.int16)
             solid = front[y:b, x:r]
             covered = (solid >= 250) & (target >= 96)
@@ -78,8 +94,8 @@ def _inspect_rule(package, rule, tracks):
             cleared |= ((solid >= 250) & (target < 48)) | ((solid <= 8) & (target >= 96))
             hidden_peak = max(hidden_peak, int(covered.sum()))
             window = (front[wy:wb, wx:wr] <= 8) & (raw[wy:wb, wx:wr] > 80)
-            full = compose_tower(package, direction, phase, ms, t)
-            held = compose_tower(other, direction, phase, ms, t)
+            full = compose_pose(package, direction, pose, t)
+            held = compose_pose(other, direction, pose, t)
             for background in backgrounds:
                 a = np.asarray(Image.alpha_composite(background, full).convert("RGB"), dtype=np.int16)
                 z = np.asarray(Image.alpha_composite(background, held).convert("RGB"), dtype=np.int16)
@@ -88,13 +104,15 @@ def _inspect_rule(package, rule, tracks):
                 excess = delta[y:b, x:r] > 255 - solid + 1
                 collisions = int(np.count_nonzero(covered & excess))
                 if collisions and wrong_example is None:
-                    wrong_example = dict(ambient_frame=index+1, direction=direction, phase=phase, phase_ms=ms)
+                    ms = (frame - .5) * spec["timing_ms"][phase] / len(spec["views"][direction][phase])
+                    wrong_example = dict(ambient_frame=index+1, direction=direction, phase=phase,
+                                         frame=frame, phase_ms=ms)
                 painted_over = max(painted_over, collisions)
                 visible_peak = max(visible_peak, int(np.count_nonzero(window & (delta[wy:wb, wx:wr] > 12))))
 
     crossed = int(np.count_nonzero(occupied & cleared))
     return dict(id=rule["id"], track=rule["track"], box=list(rule["box"]), sampled_frames=len(sampled_frames),
-                crossed_pixels=crossed, hidden_peak=hidden_peak, painted_over=painted_over,
+                sampled_poses=len(poses), crossed_pixels=crossed, hidden_peak=hidden_peak, painted_over=painted_over,
                 visible_in_opening=visible_peak, first_failure=wrong_example,
                 passed=bool(crossed and hidden_peak and visible_peak and not painted_over))
 

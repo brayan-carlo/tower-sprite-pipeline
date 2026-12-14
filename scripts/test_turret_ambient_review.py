@@ -252,6 +252,29 @@ class AmbientReviewTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "combate"):
             review.review_ambient(package, demo)
 
+    def test_both_continuous_previews_require_an_explicit_infinite_repeat(self):
+        package = self.package()
+        demo = self.render(package, "bucles")
+        infinite = b"\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00"
+        finite = infinite[:-3] + b"\x01\x00\x00"
+        for name, other in (("reposo", "combate"), ("combate", "reposo")):
+            path = demo / (name + ".gif")
+            data = path.read_bytes()
+            self.assertEqual(data.count(infinite), 1)
+            for replacement, expected_loop in ((finite, 1), (b"", None)):
+                with self.subTest(name=name, loop=expected_loop):
+                    path.write_bytes(data.replace(infinite, replacement))
+                    with Image.open(path) as gif:
+                        self.assertEqual(gif.info.get("loop"), expected_loop)
+                    result = review.review_ambient(package, demo)
+                    self.assertFalse(result["passed"])
+                    detail, = result["observations"]
+                    self.assertTrue(detail[other]["passed"])
+                    self.assertFalse(detail[name]["passed"])
+                    self.assertIn("loop", " ".join(detail[name]["reasons"]))
+            path.write_bytes(data)
+        self.assertTrue(review.review_ambient(package, demo)["passed"])
+
 
 if __name__ == "__main__":
     unittest.main()

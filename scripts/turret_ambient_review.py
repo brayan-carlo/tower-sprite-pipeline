@@ -280,6 +280,7 @@ def _audit_gif(package, path, rows, combat, native_size, origin, field, enemy, o
     with Image.open(path) as gif:
         if gif.format != "GIF" or gif.mode != "P" or not gif.getpalette():
             raise ValueError(f"GIF sin paleta de la demo en {path}")
+        loop = gif.info.get("loop")
         palette = Image.new("P", (1, 1))
         palette.putpalette(gif.getpalette())
         clip = _Clip(package, field, palette, bounds, combat)
@@ -315,7 +316,11 @@ def _audit_gif(package, path, rows, combat, native_size, origin, field, enemy, o
         else:
             raise ValueError(f"Sobran cuadros en {path.name} frente al recorrido")
     for detail in observations:
-        _finish(detail[path.stem], combat)
+        clip_metrics = detail[path.stem]
+        _finish(clip_metrics, combat)
+        if loop != 0:
+            clip_metrics["reasons"].append(f"{path.name} requiere reproducción continua (loop=0).")
+            clip_metrics["passed"] = False
 
 
 def review_ambient(package, directory):

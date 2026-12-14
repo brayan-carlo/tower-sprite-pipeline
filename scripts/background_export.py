@@ -1,6 +1,6 @@
 """Compose local scene layers and encode reproducible GIF previews with FFmpeg."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 from pathlib import Path
 import re
@@ -316,6 +316,53 @@ def _checked_timeline(scene, image, include_fauna):
         raise RuntimeError(f"GIF lost source motion: {image.filename}")
 
 
+class _FaunaVisibility:
+    """Compare the two decoded variants at the pixels and times each animal affects."""
+
+    def __init__(self, scene):
+        self.scene = scene
+        self.tracks = {layer.identifier: {"source_visible_pixel_frames": 0, "decoded_visible_pixel_frames": 0}
+                       for layer in scene.layers if layer.fauna}
+        self.unexpected = Image.new("L", scene.background.size)
+        self.outside_count = self.source_count = self.decoded_count = 0
+
+    def measure(self, index, base, plain, full, observed):
+        def mask(a, b):
+            return _changed_pixels(a, b).point([0] + [255] * 255)
+
+        expected = mask(base, full)
+        decoded = mask(plain, observed)
+        outside = ImageChops.subtract(decoded, expected)
+        self.unexpected = ImageChops.lighter(self.unexpected, outside)
+        self.outside_count += outside.histogram()[255]
+        self.source_count += expected.histogram()[255]
+        self.decoded_count += ImageChops.darker(expected, decoded).histogram()[255]
+        active = [layer for layer in self.scene.layers if layer.fauna and layer.frames[index] is not None]
+        visible = {}
+        for layer in active:
+            footprint = expected
+            if len(active) > 1:
+                # Removing just this track accounts for transparent holes and occlusion.
+                others = replace(self.scene, layers=tuple(item for item in self.scene.layers if item is not layer))
+                without = _compose(others, index, True).convert("RGB")
+                footprint = ImageChops.darker(expected, mask(without, full))
+            evidence = self.tracks[layer.identifier]
+            hit = ImageChops.darker(footprint, decoded)
+            evidence["source_visible_pixel_frames"] += footprint.histogram()[255]
+            evidence["decoded_visible_pixel_frames"] += hit.histogram()[255]
+            visible[layer.identifier] = hit.convert("1")
+        return visible
+
+    def result(self):
+        lost = [name for name, row in self.tracks.items()
+                if row["source_visible_pixel_frames"] and not row["decoded_visible_pixel_frames"]]
+        return {"unexpected_different_pixels": self.unexpected.histogram()[255],
+                "unexpected_different_pixel_frames": self.outside_count,
+                "source_visible_pixel_frames": self.source_count, "decoded_visible_pixel_frames": self.decoded_count,
+                "tracks": self.tracks, "lost_tracks": lost,
+                "lost_visible_fauna": bool(lost or (self.source_count and not self.decoded_count))}
+
+
 def _verify_gifs(scene, ambient_path, fauna_path):
     ambient_palette = _global_palette(ambient_path)
     with Image.open(ambient_path) as ambient:
@@ -328,16 +375,13 @@ def _verify_gifs(scene, ambient_path, fauna_path):
             raise RuntimeError("Scene GIF variants have different global palettes")
         with Image.open(fauna_path) as fauna:
             fauna_frames = _checked_timeline(scene, fauna, True)
-            source_shows_fauna = gif_shows_fauna = False
-            for index, ((before, observed_ambient), (after, observed_fauna)) in enumerate(
-                zip(ambient_frames, fauna_frames, strict=True)
-            ):
-                source_changed, observed_changed = _check_stable(
-                    before, after, observed_ambient, observed_fauna, f"both variants, frame {index}",
-                )
-                source_shows_fauna |= source_changed
-                gif_shows_fauna |= observed_changed
-            if source_shows_fauna and not gif_shows_fauna:
+            visibility = _FaunaVisibility(scene)
+            for index, (base, full) in enumerate(zip(ambient_frames, fauna_frames, strict=True)):
+                visibility.measure(index, *base, *full)
+            comparison = visibility.result()
+            if comparison["unexpected_different_pixel_frames"]:
+                raise RuntimeError("GIF changed pixels outside the visible source changes: both variants")
+            if comparison["lost_visible_fauna"]:
                 raise RuntimeError(f"GIF lost visible fauna: {fauna.filename}")
 
 

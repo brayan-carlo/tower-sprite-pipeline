@@ -1,6 +1,7 @@
 """Review whether each animated scene layer survives composition and GIF encoding."""
 
 import argparse
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass, field
 from hashlib import sha256
 import json
@@ -9,7 +10,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from background_export import _composite_atop, _read_png, load_scene
+from background_export import _composite_atop, _FaunaVisibility, _read_png, load_scene
 
 
 @dataclass(frozen=True)
@@ -154,8 +155,8 @@ def _raw_pixel_changes(before, after, box):
 
 
 def _step(scene, before, after, layer_evidence, unexpected_union, *, seam):
-    before_patches, before_source, before_gif = before
-    after_patches, after_source, after_gif = after
+    before_patches, before_source, before_gif, before_fauna = before
+    after_patches, after_source, after_gif, after_fauna = after
     source_changed = np.any(before_source != after_source, axis=2)
     gif_delta = np.max(np.maximum(after_gif, before_gif) - np.minimum(after_gif, before_gif), axis=2)
     gif_changed = gif_delta > 0
@@ -181,11 +182,20 @@ def _step(scene, before, after, layer_evidence, unexpected_union, *, seam):
         impact &= _window(source_changed, box)
         if impact.any():
             _window(owners, box)[:] += impact
-            candidates.append((evidence, box, impact))
+            candidates.append((index, box, impact))
 
-    for evidence, box, impact in candidates:
-        evidence.accumulate(impact, _window(owners, box), _window(gif_changed, box),
-                            _window(gif_delta, box), seam)
+    for index, box, impact in candidates:
+        decoded = _window(gif_changed, box)
+        if before_fauna is not None and scene.layers[index].fauna:
+            # An arrival or departure needs evidence at one endpoint. Movement
+            # in the ambient control alone must never count as animal motion.
+            visible = np.zeros_like(impact)
+            for masks in (before_fauna, after_fauna):
+                mask = masks.get(scene.layers[index].identifier)
+                if mask is not None:
+                    visible |= np.asarray(mask.crop(box))
+            decoded = decoded & visible
+        layer_evidence[index].accumulate(impact, _window(owners, box), decoded, _window(gif_delta, box), seam)
     return {"expected_changed_pixels": int(source_changed.sum()),
             "decoded_changed_pixels": int(gif_changed.sum()), "unexpected_changed_pixels": int(unexpected.sum())}
 
@@ -203,7 +213,7 @@ def _file_hash(path):
     return digest.hexdigest()
 
 
-def _review_variant(path, scene, specs, *, include_fauna):
+def _review_variant(path, scene, specs, *, include_fauna, control=None):
     selected = [(spec, layer) for spec, layer in zip(specs, scene.layers, strict=True)
                 if include_fauna or not layer.fauna]
     layers = tuple(layer for _, layer in selected)
@@ -215,17 +225,26 @@ def _review_variant(path, scene, specs, *, include_fauna):
     cache = {}
     total_unexpected = transparent_pixels = 0
     durations = []
-    with Image.open(path) as gif:
+    comparison = _FaunaVisibility(scene) if control else None
+    with Image.open(path) as gif, (Image.open(control) if control else nullcontext()) as ambient:
         metadata = _gif_metadata(gif, scene)
         if not metadata["compatible"]:
-            return {"status": "failed", "metadata": metadata, "layers": {}}
+            return {"status": "failed", "metadata": metadata, "layers": {}}, None
         for index in range(scene.frames):
             gif.seek(index)
             durations.append(gif.info.get("duration"))
             rgba = gif.convert("RGBA")
             transparent_pixels += rgba.size[0] * rgba.size[1] - rgba.getchannel("A").histogram()[255]
             cache, patches = _snapshot(layers, index, canvas, cache)
-            current = (patches, _render(scene, patches, canvas), np.asarray(rgba.convert("RGB")))
+            source = _render(scene, patches, canvas)
+            observed = rgba.convert("RGB")
+            visible = None
+            if comparison:
+                ambient.seek(index)
+                terrain = tuple(None if layer.fauna else patch for layer, patch in zip(layers, patches, strict=True))
+                base = Image.fromarray(_render(scene, terrain, canvas))
+                visible = comparison.measure(index, base, ambient.convert("RGB"), Image.fromarray(source), observed)
+            current = (patches, source, np.asarray(observed), visible)
             if first is None:
                 first = current
             else:
@@ -251,27 +270,7 @@ def _review_variant(path, scene, specs, *, include_fauna):
             "unexpected_changed_pixels": int(unexpected_union.sum()),
             "unexpected_changed_pixel_transitions": total_unexpected,
             "max_internal_step": maximum, "seam": seam,
-            "layers": layer_reports}
-
-
-def _compare_fauna(path_a, path_b, scene):
-    canvas = (0, 0, *scene.background.size)
-    cache = {}
-    unexpected_pixels = np.zeros(scene.background.size[::-1], dtype=bool)
-    total = 0
-    with Image.open(path_a) as ambient, Image.open(path_b) as fauna:
-        for index in range(scene.frames):
-            ambient.seek(index)
-            fauna.seek(index)
-            cache, full = _snapshot(scene.layers, index, canvas, cache)
-            terrain = tuple(None if layer.fauna else patch for layer, patch in zip(scene.layers, full, strict=True))
-            expected = np.any(_render(scene, terrain, canvas) != _render(scene, full, canvas), axis=2)
-            actual = np.any(np.asarray(ambient.convert("RGB")) != np.asarray(fauna.convert("RGB")), axis=2)
-            outside = actual & ~expected
-            unexpected_pixels |= outside
-            total += int(outside.sum())
-    return {"unexpected_different_pixels": int(unexpected_pixels.sum()),
-            "unexpected_different_pixel_frames": total}
+            "layers": layer_reports}, comparison.result() if comparison else None
 
 
 def review_scene(package):
@@ -282,15 +281,18 @@ def review_scene(package):
     manifest = json.loads(manifest_bytes)
     specs = sorted(manifest["layers"], key=lambda layer: layer["order"])
     ambient = root / "ambiente.gif"
-    variants = {ambient.name: _review_variant(ambient, scene, specs, include_fauna=False)}
+    variants = {}
+    variants[ambient.name], comparison = _review_variant(ambient, scene, specs, include_fauna=False)
     variants[ambient.name]["gif_sha256"] = _file_hash(ambient)
-    comparison = None
     if any(layer.fauna for layer in scene.layers):
         fauna = root / f"ambiente-con-{scene.fauna_variant}.gif"
-        variants[fauna.name] = _review_variant(fauna, scene, specs, include_fauna=True)
+        control = ambient if variants[ambient.name]["metadata"]["compatible"] else None
+        variants[fauna.name], comparison = _review_variant(fauna, scene, specs, include_fauna=True, control=control)
         variants[fauna.name]["gif_sha256"] = _file_hash(fauna)
-        if all(report["metadata"]["compatible"] for report in variants.values()):
-            comparison = _compare_fauna(ambient, fauna, scene)
+        if comparison and comparison["lost_visible_fauna"]:
+            variants[fauna.name]["status"] = "failed"
+            for identifier in comparison["lost_tracks"]:
+                variants[fauna.name]["layers"][identifier]["status"] = "lost_in_gif"
     statuses = {result["status"] for result in variants.values()}
     if comparison and comparison["unexpected_different_pixel_frames"]:
         statuses.add("failed")

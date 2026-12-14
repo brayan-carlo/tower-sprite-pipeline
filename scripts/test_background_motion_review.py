@@ -8,6 +8,7 @@ import unittest
 
 from PIL import Image
 
+import background_export
 from background_motion_review import review_scene
 
 
@@ -155,6 +156,76 @@ class BackgroundMotionReviewTests(unittest.TestCase):
         self.assertEqual(report["variants"]["ambiente-con-aves.gif"]["unexpected_changed_pixels"], 0)
         self.assertEqual(report["fauna_variant_comparison"]["unexpected_different_pixel_frames"], 2)
         self.assertEqual(report["status"], "failed")
+
+    def test_cli_and_exporter_reject_an_ambient_copy_even_under_a_moving_one_pixel_bird(self):
+        water = [Image.new("RGBA", (2, 1), (*color, 255)) for color in (BLACK, RED)]
+        self.fixture.layer("agua", water)
+        self.fixture.layer("ave", [(*GREEN, 255), (0, 0, 160, 255)], kind="fauna", playback="event")
+        self.fixture.manifest()
+        self.fixture.gif([{}, {(1, 1): RED, (2, 1): RED}])
+        self.fixture.gif([{(1, 1): GREEN}, {(1, 1): (0, 0, 160), (2, 1): RED}], "ambiente-con-aves.gif")
+        root = self.fixture.root
+        ambient, fauna = root / "ambiente.gif", root / "ambiente-con-aves.gif"
+        scene = background_export.load_scene(root)
+        for duplicate in (False, True):
+            with self.subTest(duplicate=duplicate):
+                if duplicate:
+                    fauna.write_bytes(ambient.read_bytes())
+                    with self.assertRaisesRegex(RuntimeError, "lost visible fauna"):
+                        background_export._verify_gifs(scene, ambient, fauna)
+                result = subprocess.run(
+                    [sys.executable, "-B", str(Path(__file__).with_name("background_motion_review.py")), str(root)],
+                    capture_output=True, text=True, encoding="utf-8", timeout=15)
+                self.assertEqual(result.returncode, int(duplicate), result.stderr)
+                report = json.loads(result.stdout)
+                self.assertEqual(report["status"], "failed" if duplicate else "passed")
+                bird = report["variants"][fauna.name]["layers"]["ave"]
+                self.assertEqual(bird["status"], "lost_in_gif" if duplicate else "visible")
+                self.assertEqual(bird["decoded_exclusive_pixel_transitions"], 0 if duplicate else 2)
+                self.assertEqual(bird["seam"]["decoded_exclusive_pixels"], 0 if duplicate else 1)
+                counts = report["fauna_variant_comparison"]["tracks"]["ave"]
+                self.assertEqual(counts["source_visible_pixel_frames"], 2)
+                self.assertEqual(counts["decoded_visible_pixel_frames"], 0 if duplicate else 2)
+
+    def test_one_visible_track_cannot_mask_a_missing_sibling_on_the_same_moving_water(self):
+        water = [Image.new("RGBA", (3, 1), (*color, 255)) for color in (BLACK, RED)]
+        self.fixture.layer("agua", water)
+        for x in (1, 2):
+            self.fixture.layer("ave" + str(x), [(*GREEN, 255), (0, 0, 160, 255)], (x, 1),
+                               kind="fauna", playback="event")
+        self.fixture.gif([{}, {(1, 1): RED, (2, 1): RED, (3, 1): RED}])
+        self.fixture.gif([{(1, 1): GREEN}, {(1, 1): (0, 0, 160), (2, 1): RED, (3, 1): RED}],
+                         "ambiente-con-aves.gif")
+        report = self.fixture.review()
+        birds = report["variants"]["ambiente-con-aves.gif"]
+        self.assertEqual(birds["status"], "failed")
+        self.assertEqual(birds["layers"]["ave1"]["status"], "visible")
+        self.assertEqual(birds["layers"]["ave2"]["status"], "lost_in_gif")
+
+    def test_palette_can_drop_part_of_a_visible_bird(self):
+        self.fixture.layer("agua", [(*BLACK, 255), (*RED, 255)])
+        self.fixture.layer("ave", [(1, 1, 1, 255), (*GREEN, 255)], (3, 1), kind="fauna", playback="event")
+        self.fixture.gif([{}, {(1, 1): RED}])
+        self.fixture.gif([{}, {(1, 1): RED, (3, 1): GREEN}], "ambiente-con-aves.gif")
+        result = self.fixture.review()
+        self.assertEqual(result["status"], "passed")
+        counts = result["fauna_variant_comparison"]["tracks"]["ave"]
+        self.assertEqual(counts["source_visible_pixel_frames"], 2)
+        self.assertEqual(counts["decoded_visible_pixel_frames"], 1)
+
+    def test_water_alone_does_not_prove_a_fauna_transition_between_two_missing_frames(self):
+        water = [Image.new("RGBA", (2, 1), (*color, 255)) for color in (BLACK, RED, BLACK, RED)]
+        self.fixture.layer("agua", water)
+        blue = (0, 0, 160)
+        self.fixture.layer("ave", [(*c, 255) for c in (GREEN, blue, GREEN, blue)],
+                           kind="fauna", playback="event")
+        self.fixture.gif([{}, {(1, 1): RED, (2, 1): RED}, {}, {(1, 1): RED, (2, 1): RED}])
+        self.fixture.gif([{(1, 1): GREEN}, {(1, 1): RED, (2, 1): RED}, {}, {(1, 1): blue, (2, 1): RED}],
+                         "ambiente-con-aves.gif")
+        report = self.fixture.review()
+        bird = report["variants"]["ambiente-con-aves.gif"]["layers"]["ave"]
+        self.assertEqual(bird["expected_exclusive_pixel_transitions"], 4)
+        self.assertEqual(bird["decoded_exclusive_pixel_transitions"], 3)
 
     def test_detects_unexplained_pixels_and_bad_frame_timing(self):
         self.fixture.layer("flow", [(*BLACK, 255), (*RED, 255)])

@@ -137,6 +137,32 @@ static class PatrolProbe
         var noBody = Patrol(0, false, false);
         Tick(noBody, "no_body_start", 10, "Start");
         Tick(noBody, "no_body_move", 11.5);
+
+        foreach (int ppu in new int[] {50, 100, 256})
+        foreach (bool flip in new bool[] {false, true})
+        {
+            var patrol = Patrol(.15f, flip);
+            patrol.towerWorldY = new float[] {0};
+            patrol.speed = 1f / ppu;
+            patrol.waypoints = new Vector2[] {new Vector2(1, 1f / ppu), new Vector2(1, -1f / ppu)};
+            string key = ppu + (flip ? "_left_" : "_right_");
+            Tick(patrol, key + "44", 10, "Start");
+            Tick(patrol, key + "45", 11);
+            Tick(patrol, key + "46", 12);
+            Console.WriteLine("{0}tower {1}", key, patrol.OrderAt(0, false));
+        }
+        var fractional = Patrol(0, false);
+        fractional.towerWorldY = new float[] {.5f, .25f, -.5f};
+        foreach (float y in new float[] {.6f, .5f, .49f, .25f, .249f, -.5f, -.51f})
+            Console.WriteLine("level_{0} {1}", y, fractional.OrderAt(y, true));
+        foreach (float y in fractional.towerWorldY)
+            Console.WriteLine("tower_{0} {1}", y, fractional.OrderAt(y, false));
+        fractional.transform.position = new Vector3(0, .4f, 0);
+        Console.WriteLine("flight {0} {1} {2} {3}", fractional.FlightOrderAt(.6f),
+                          fractional.FlightOrderAt(.45f), fractional.FlightOrderAt(.35f), fractional.FlightOrderAt(.1f));
+        fractional.towerWorldY = new float[0];
+        Console.WriteLine("legacy {0} {1}", fractional.OrderAt(1, true), fractional.OrderAt(1, false));
+        Console.WriteLine("legacy_flight {0}", fractional.FlightOrderAt(1));
     }
 }
 """
@@ -205,3 +231,27 @@ class PatrolAnchorTests(unittest.TestCase):
     def test_path_runs_without_a_body(self):
         self.assert_sample("no_body_start", (1, 2, 7))
         self.assert_sample("no_body_move", (2.5, 2, 7))
+
+    def test_map_depth_is_strict_across_ppus_and_facing_directions(self):
+        for ppu in (50, 100, 256):
+            for flip in (False, True):
+                prefix = f"{ppu}_{'left' if flip else 'right'}_"
+                tower, = self.rows[prefix + "tower"]
+                for y in (44, 45, 46):
+                    with self.subTest(ppu=ppu, flip=flip, y=y):
+                        row = self.rows[prefix + str(y)]
+                        self.assertEqual(row[:3], row[3:6])
+                        self.assertAlmostEqual(row[1], (45 - y) / ppu)
+                        self.assertEqual(row[6:10], (-.15 if flip else .15, .3, .06, int(flip)))
+                        self.assertNotEqual(row[-1], tower)
+                        self.assertEqual(row[-1] > tower, y >= 45)
+
+    def test_world_height_comparisons_use_all_fractional_levels_and_legacy_defaults(self):
+        self.assertEqual(self.rows["legacy"], (-99, -100))
+        self.assertEqual([self.rows["tower_" + y][0] for y in ("0.5", "0.25", "-0.5")], [-4, 0, 4])
+        samples = ("0.6", "0.5", "0.49", "0.25", "0.249", "-0.5", "-0.51")
+        self.assertEqual([self.rows["level_" + y][0] for y in samples], [-6, -2, -2, 2, 2, 6, 6])
+
+    def test_flight_slots_stay_between_supports_and_clear_the_patrol(self):
+        self.assertEqual(self.rows["flight"], (-7, -3, -1, 3))
+        self.assertEqual(self.rows["legacy_flight"], (-100,))

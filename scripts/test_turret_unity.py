@@ -41,6 +41,52 @@ class ImportableTurrets(unittest.TestCase):
                                "--torretas", *map(str,self.packages)], capture_output=True, text=True,
                               encoding="utf8", errors="replace")
 
+    def test_default_occlusion_gate_blocks_wrong_first_pose_on_all_three_cli_paths(self):
+        from test_turret_depth_review import masked_crossing
+        from unity_package import inspect_package
+
+        root = self.packages[0]
+        self.packages = [root]
+        self.layout["placements"] = self.layout["placements"][:1]
+        recipe = json.loads((root / "torreta.json").read_text(encoding="utf8"))
+        crossing = masked_crossing()
+        spec = crossing.spec
+        spec.update(schema=recipe["schema"], id=recipe["id"], demo_enemy="ammo.png",
+                    projectile=recipe["projectile"], ground=[12, 23], pivot=[10, 10], base="base.png")
+        for name, image in crossing.images.items():
+            if name != "ammo":
+                image.save(root / (name + ".png"))
+        for layer in spec["ambient"]:
+            layer["frames"] = [name + ".png" for name in layer["frames"]]
+        for view in spec["views"].values():
+            for poses in view.values():
+                for pose in poses:
+                    pose["file"] += ".png"
+        command = [sys.executable, "-B", str(Path(__file__).with_name("turret_workflow.py"))]
+        for correct in (False, True):
+            if correct:
+                spec["ambient"].reverse()
+            (root / "torreta.json").write_text(json.dumps(spec), encoding="utf8")
+            target = self.root / ("good" if correct else "bad")
+            package = target.with_suffix(".unitypackage")
+            for action, args in (("review-occlusion", []), ("demo", [str(target)]), ("unity", [])):
+                with self.subTest(correct=correct, action=action):
+                    result = self.cli(package) if action == "unity" else subprocess.run(
+                        [*command, action, str(root), *args], capture_output=True, text=True, encoding="utf8")
+                    self.assertEqual(result.returncode, 0 if correct else 1, result.stderr)
+                    if action == "review-occlusion":
+                        obs, = json.loads(result.stdout)["observations"]
+                        self.assertEqual(obs["painted_over"], 0 if correct else 32)
+                    elif not correct:
+                        self.assertIn("montante", result.stderr)
+                        self.assertFalse(package.exists() or target.exists())
+                    elif action == "demo":
+                        with Image.open(target / "reposo.gif") as gif:
+                            gif.seek(4)
+                            self.assertEqual(gif.convert("RGB").getpixel((34, 37)), (52, 119, 115))
+                    else:
+                        self.assertTrue(inspect_package(package))
+
     def test_normal_entry_creates_native_prefabs_scene_and_calibrated_sprite_imports(self):
         result = self.cli()
         self.assertEqual(result.returncode, 0, result.stderr)

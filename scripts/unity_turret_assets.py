@@ -1,4 +1,5 @@
 """Serialize native Unity turret definitions, editable prefabs and a 2D patrol scene."""
+from bisect import bisect_left, bisect_right
 import hashlib
 import json
 import math
@@ -216,7 +217,7 @@ def turret_assets(package, root, tex_paths, ppu):
     child_ids = [_BASE, _BODY, _AMMO, _FRONT, *tracks]
     prefab = [_HEADER, _node(_TURRET, slug, [_ACTOR, _GROUP], children=[g + 1 for g in child_ids])]
     prefab.append(_doc("MonoBehaviour", _ACTOR, _script(_TURRET, "TurretActor", None, {
-        "definition": _ref(11400000, definition_path, 2), "target": _NULL,
+        "definition": _ref(11400000, definition_path, 2), "target": _NULL, "depthReference": _NULL,
         "baseRenderer": _ref(_BASE + 2), "bodyRenderer": _ref(_BODY + 2),
         "ammoRenderer": _ref(_AMMO + 2), "frontRenderer": _ref(_FRONT + 2),
         "ambientRenderers": [_ref(go + 2) for go in tracks],
@@ -299,24 +300,23 @@ def _map_camera(go, map_size):
     return objects + _doc("AudioListener", audio, {**_OBJECT, "m_GameObject": _ref(go), "m_Enabled": 1})
 
 
-def _depth(y):
-    # Unity stores the position and computes its product in float32 before
-    # RoundToInt's ties-to-even rounding. Calculating in float64 can change a tie.
-    def single(value):
-        return struct.unpack("<f", struct.pack("<f", value))[0]
-
-    bounded = min(320.0, max(-320.0, y))
-    return round(single(-100 * single(bounded)))
+def _map_depth(levels, pixel_y, *, actor):
+    # In map coordinates a larger Y is closer. Leave one slot on each side
+    # of the actor for a projectile in the same interval between supports.
+    index = bisect_right(levels, pixel_y) if actor else bisect_left(levels, pixel_y)
+    return 4 * index - 2 * len(levels) + (0 if actor else 2)
 
 
-def _instance(local_id, prefab_path, order, xy, target):
+def _instance(local_id, prefab_path, order, xy, target, patrol, depth):
     properties = [(_TURRET_TRANSFORM, "m_RootOrder", order), (_TURRET_TRANSFORM, "m_LocalPosition.x", xy[0]),
                   (_TURRET_TRANSFORM, "m_LocalPosition.y", xy[1]), (_TURRET_TRANSFORM, "m_LocalPosition.z", 0),
-                  (_GROUP, "m_SortingOrder", _depth(xy[1]))]
+                  (_GROUP, "m_SortingOrder", depth)]
     mods = [{"target": _ref(component, prefab_path), "propertyPath": key, "value": value, "objectReference": _NULL}
             for component, key, value in properties]
     mods.append({"target": _ref(_ACTOR, prefab_path), "propertyPath": "target",
                  "value": None, "objectReference": _ref(target)})
+    mods.append({"target": _ref(_ACTOR, prefab_path), "propertyPath": "depthReference",
+                 "value": None, "objectReference": _ref(patrol)})
     return _doc("PrefabInstance", local_id, {
         "m_ObjectHideFlags": 0, "serializedVersion": 2,
         "m_Modification": {"serializedVersion": 3, "m_TransformParent": _NULL, "m_Modifications": mods,
@@ -332,10 +332,27 @@ def scene_asset(root, layout, map_size, map_path, enemy_path, prefab_paths):
     width, height = map_size
     world_size = width / ppu, height / ppu
 
+    def world_y(pixel_y):
+        try:
+            y = struct.unpack("<f", struct.pack("<f", (height / 2 - pixel_y) / ppu))[0]
+        except OverflowError as error:
+            raise ValueError("Altura fuera del rango float32 de Unity") from error
+        if not math.isfinite(y):
+            raise ValueError("Altura fuera del rango float32 de Unity")
+        return y
+
     def world(pixel):
-        return (pixel[0] - width / 2) / ppu, (height / 2 - pixel[1]) / ppu
+        return (pixel[0] - width / 2) / ppu, world_y(pixel[1])
 
     camera_go, map_go, enemy_go, body_go = 100, 200, 300, 310
+    levels = sorted({p["ground"][1] for p in layout["placements"]})
+    if len(levels) > 16000:
+        raise ValueError("Unity admite hasta 16000 alturas de apoyo distintas en esta escena")
+    # Emit the exact same float32 as in each Transform. Reject a loss of
+    # ordering rather than turning a different support height into a tie.
+    supports = {world_y(level): level for level in levels}
+    if len(supports) != len(levels) or any(supports.get(world_y(py), py) != py for _, py in layout["enemy_path"]):
+        raise ValueError("Dos alturas de apoyo distintas coinciden en float32 en Unity")
     waypoints = [world(point) for point in layout["enemy_path"]]
     x, y = waypoints[0]
     scene = [_HEADER, _scene_settings(), _map_camera(camera_go, world_size),
@@ -343,15 +360,18 @@ def scene_asset(root, layout, map_size, map_path, enemy_path, prefab_paths):
     scene.append(_node(enemy_go, "Enemigo", [enemy_go + 2], children=[body_go + 1], position=(x, y, 0), order=2))
     scene.append(_doc("MonoBehaviour", enemy_go + 2, _script(enemy_go, "TurretPatrol", None, {
         "waypoints": [_vec(*p) for p in waypoints], "speed": layout["enemy_speed_px_s"] / ppu,
-        "body": _ref(body_go + 2),
+        "body": _ref(body_go + 2), "towerWorldY": list(supports),
     })))
     enemy_w, enemy_h = layout["enemy_size"]
     ground_x, ground_y = layout.get("enemy_ground", (enemy_w / 2, enemy_h - 1))
     unit = layout["art_scale"] / ppu
     center = ((enemy_w / 2 - ground_x) * unit, (ground_y - enemy_h / 2) * unit, 0)
-    scene.append(_sprite_node(body_go, "Sprite", _ref(21300000, enemy_path), _depth(y) + 1,
+    actor_order = _map_depth(levels, layout["enemy_path"][0][1], actor=True)
+    scene.append(_sprite_node(body_go, "Sprite", _ref(21300000, enemy_path), actor_order,
                               (enemy_w * unit, enemy_h * unit), parent=enemy_go + 1, position=center))
     for index, placement in enumerate(layout["placements"]):
         path = prefab_paths[placement["turret"]]
-        scene.append(_instance(10000 + index, path, index + 3, world(placement["ground"]), enemy_go + 1))
+        ground = placement["ground"]
+        scene.append(_instance(10000 + index, path, index + 3, world(ground), enemy_go + 1, enemy_go + 2,
+                               _map_depth(levels, ground[1], actor=False)))
     return "".join(scene)

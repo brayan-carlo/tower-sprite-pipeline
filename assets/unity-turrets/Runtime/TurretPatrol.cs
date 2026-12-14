@@ -7,6 +7,8 @@ namespace TowerSpritePipeline
     public sealed class TurretPatrol : MonoBehaviour, ITurretTargetPath
     {
         public Vector2[] waypoints;
+        // From the map's distinct support pixels, in descending Unity Y.
+        public float[] towerWorldY;
         [Min(0.001f)] public float speed = 1f;
         public SpriteRenderer body;
 
@@ -14,6 +16,31 @@ namespace TowerSpritePipeline
         private double[] distances;
         private Vector3 startPosition;
         private float bodyUnflippedX;
+
+        internal int OrderAt(float worldY, bool actor)
+        {
+            // A patrol from an older scene has no map levels.
+            if (towerWorldY == null || towerWorldY.Length == 0)
+                return TurretActor.SortAt(worldY) + (actor ? 1 : 0);
+            int lo = 0, hi = towerWorldY.Length;
+            while (lo < hi)
+            {
+                int mid = lo + (hi - lo) / 2;
+                float support = towerWorldY[mid];
+                if (support > worldY || (actor && support == worldY)) lo = mid + 1;
+                else hi = mid;
+            }
+            // Same ranks as _map_depth in the scene exporter. Only equal feet
+            // move the actor into the interval in front of that support.
+            return 4 * lo - 2 * towerWorldY.Length + (actor ? 0 : 2);
+        }
+
+        internal int FlightOrderAt(float worldY)
+        {
+            if (towerWorldY == null || towerWorldY.Length == 0)
+                return TurretActor.SortAt(worldY);
+            return OrderAt(worldY, true) + (worldY < transform.position.y ? 1 : -1);
+        }
 
         private void Start()
         {
@@ -56,7 +83,7 @@ namespace TowerSpritePipeline
             transform.position = point;
             if (body != null)
             {
-                body.sortingOrder = TurretActor.SortAt(point.y) + 1;
+                body.sortingOrder = OrderAt(point.y, true);
                 if (Mathf.Abs(dx) > 0.0001f) body.flipX = dx < 0f;
                 Transform bodyTransform = body.transform;
                 Vector3 offset = bodyTransform.localPosition;

@@ -183,10 +183,15 @@ def paint_front(image, package, time_ms, origin=(0,0), *, direction=None):
 
 
 def compose_tower(package, direction, phase, elapsed, time_ms, include_front=True):
+    pose = pose_at(package.spec, direction, phase, elapsed)
+    return compose_pose(package, direction, pose, time_ms, include_front)
+
+
+def compose_pose(package, direction, pose, time_ms, include_front=True):
+    """Draw an exact authored pose independently of the combat clock's millisecond resolution."""
     spec, images = package.spec, package.images
     image = images[spec["base"]].copy()
     _ambient(image, package, "back", time_ms, direction)
-    pose = pose_at(spec, direction, phase, elapsed)
     image.alpha_composite(images[pose["file"]])
     if pose["loaded"]:
         paint_ammo(image, package, pose["socket"], pose.get("ammo_angle", DIRECTIONS.index(direction)*45),

@@ -17,6 +17,7 @@ namespace TowerSpritePipeline
     {
         public TurretDefinition definition;
         public Transform target;
+        public TurretPatrol depthReference;
         public SpriteRenderer baseRenderer;
         public SpriteRenderer bodyRenderer;
         public SpriteRenderer ammoRenderer;
@@ -166,7 +167,8 @@ namespace TowerSpritePipeline
             currentMs = Math.Max(previousMs, (long)Math.Floor((frameTime - epoch) * 1000.0 + 0.000001));
             clock.Advance(currentMs, sampleTarget, emitShot);
             previous = current;
-            Group.sortingOrder = SortAt(transform.position.y);
+            Group.sortingOrder = depthReference ? depthReference.OrderAt(transform.position.y, false)
+                                                : SortAt(transform.position.y);
             Draw((long)(Time.timeSinceLevelLoadAsDouble * 1000.0));
         }
 

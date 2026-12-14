@@ -9,8 +9,9 @@ import subprocess
 import tempfile
 import unittest
 
+from PIL import Image
 from test_turret_workflow import fixture
-from turret_workflow import load_package
+from turret_workflow import compose_actors, load_package
 
 try:
     import yaml
@@ -78,6 +79,50 @@ class UnityTurretAssets(unittest.TestCase):
     def scene(self):
         return exporter.scene_asset(ROOT, self.layout, (200, 100), self.map, self.enemy,
                                     {"faro-norte": self.prefab})
+
+    def test_actor_depth_matches_the_compositor_before_at_and_after_contact(self):
+        tower = Image.new("RGBA", (5, 6), "blue")
+        enemy = Image.new("RGBA", (5, 6), "red")
+        self.layout["placements"] = [{"turret": "faro-norte", "ground": [80, 45]}]
+        for ppu in (50, 100, 256):
+            for scale in (.5, 1.0):
+                for feet in (44, 45, 46):
+                    with self.subTest(ppu=ppu, scale=scale, feet=feet):
+                        self.layout.update(pixels_per_unit=ppu, art_scale=scale, enemy_path=[[80, feet], [70, 50]])
+                        scene = exporter.scene_asset(ROOT, self.layout, (160, 90), self.map, self.enemy,
+                                                     {"faro-norte": self.prefab})
+                        background, actor = map(int, re.findall(r"m_SortingOrder: (-?\d+)", scene))
+                        order = int(re.search(r'propertyPath: "m_SortingOrder"\s+value: (-?\d+)', scene)[1])
+                        frame = Image.new("RGBA", (160, 90))
+                        compose_actors(frame, tower, (78, 40), 45, enemy, (80, feet))
+                        self.assertGreater(min(actor, order), background)
+                        self.assertNotEqual(actor, order)
+                        self.assertEqual(actor > order, frame.getpixel((80, 42)) == enemy.getpixel((2, 2)))
+
+    def test_fractional_levels_are_unique_sorted_and_independent_of_input_order(self):
+        self.layout.update(pixels_per_unit=256, enemy_path=[[0, 45.125], [10, 45.25]],
+                           placements=[{"turret": "faro-norte", "ground": [x, y]}
+                                       for x, y in enumerate((45.25, 45.125, 45.25, 45.124))])
+        scene = self.scene()
+        actor = int(re.findall(r"m_SortingOrder: (-?\d+)", scene)[1])
+        orders = list(map(int, re.findall(r'propertyPath: "m_SortingOrder"\s+value: (-?\d+)', scene)))
+        self.assertEqual(orders[0], orders[2])
+        self.assertLess(orders[3], orders[1])
+        self.assertLess(orders[1], actor)
+        self.assertLess(actor, orders[0])
+
+    def test_unrepresentable_depths_fail_before_serializing_an_ambiguous_scene(self):
+        self.layout["placements"][0]["ground"][1] = 30.00000001
+        with self.assertRaisesRegex(ValueError, "float32"):
+            self.scene()
+        self.layout["placements"].pop(0)
+        self.layout["enemy_path"][0][1] = 29.99999999
+        with self.assertRaisesRegex(ValueError, "float32"):
+            self.scene()
+        self.layout["placements"] = [{"turret": "faro-norte", "ground": [1, i / 1000]}
+                                     for i in range(16001)]
+        with self.assertRaisesRegex(ValueError, "16000"):
+            self.scene()
 
     def test_unicode_names_are_escaped_across_document_boundaries(self):
         for name, source in self.assets().items():
@@ -205,7 +250,8 @@ class UnityTurretAssets(unittest.TestCase):
         self.assertEqual(enemy_root["m_LocalPosition"], {"x": -2, "y": 2.5, "z": 0})
         enemy_body = scene[patrol["body"]["fileID"]][1]
         self.assertEqual(enemy_body["m_Sprite"]["guid"], exporter.guid(self.enemy))
-        self.assertEqual(enemy_body["m_SortingOrder"], -249)
+        self.assertEqual(patrol["towerWorldY"], [2, -1])
+        self.assertEqual(enemy_body["m_SortingOrder"], -4)
         _, body_transform = transforms[enemy_body["m_GameObject"]["fileID"]]
         self.assertEqual(body_transform["m_Father"]["fileID"], feet)
         self.assertEqual(body_transform["m_LocalPosition"], {"x": 0.15, "y": 0.3, "z": 0})
@@ -214,12 +260,13 @@ class UnityTurretAssets(unittest.TestCase):
         instances = of_type(scene, "PrefabInstance")
         self.assertEqual(len(instances), 2)
         root_orders = [tr["m_RootOrder"] for _, tr in transforms.values() if tr["m_Father"]["fileID"] == 0]
-        for (_, instance), coords in zip(instances, [(-4.5, -1, 100), (4.5, 2, -200)]):
+        for (_, instance), coords in zip(instances, [(-4.5, -1, 2), (4.5, 2, -2)]):
             self.assertEqual(instance["m_Modification"]["m_TransformParent"]["fileID"], 0)
             self.assertEqual(instance["m_SourcePrefab"], {"fileID": 100100000, "guid": exporter.guid(self.prefab), "type": 3})
             overrides = {m["propertyPath"]: m for m in instance["m_Modification"]["m_Modifications"]}
             root_orders.append(int(overrides["m_RootOrder"]["value"]))
             self.assertEqual(overrides["target"]["objectReference"]["fileID"], feet)
+            self.assertIs(scene[overrides["depthReference"]["objectReference"]["fileID"]][1], patrol)
             actor = prefab[overrides["target"]["target"]["fileID"]][1]
             self.assertEqual(actor["m_Script"]["guid"], exporter.guid(RUNTIME + "TurretActor.cs"))
             self.assertEqual(prefab[overrides["m_SortingOrder"]["target"]["fileID"]][0], "SortingGroup")
@@ -228,7 +275,7 @@ class UnityTurretAssets(unittest.TestCase):
         self.assertEqual(sorted(root_orders), list(range(5)))
 
     @unittest.skipUnless(yaml, "PyYAML opcional para análisis independiente de documentos")
-    def test_edit_depth_matches_runtime_at_half_steps_and_both_sort_limits(self):
+    def test_far_apart_world_heights_stay_inside_the_sorting_range(self):
         self.layout.update(pixels_per_unit=1, enemy_path=[[0, 0], [1000, 1000]],
                            placements=[{"turret": "faro-norte", "ground": [500, 497.655]},
                                        {"turret": "faro-norte", "ground": [500, 900]}])
@@ -237,9 +284,9 @@ class UnityTurretAssets(unittest.TestCase):
         scene = parsed(source)
         orders = [m["value"] for _, obj in of_type(scene, "PrefabInstance")
                   for m in obj["m_Modification"]["m_Modifications"] if m["propertyPath"] == "m_SortingOrder"]
-        self.assertEqual(orders, [-234, 32000])
+        self.assertEqual(orders, [-2, 2])
         enemy, = [sr for _, sr in of_type(scene, "SpriteRenderer") if sr["m_Sprite"]["guid"] == exporter.guid(self.enemy)]
-        self.assertEqual(enemy["m_SortingOrder"], -31999)
+        self.assertEqual(enemy["m_SortingOrder"], -4)
 
     def test_unloaded_initial_pose_and_missing_optional_layers_remain_valid(self):
         self.package.spec.update(front=None, ambient=[])

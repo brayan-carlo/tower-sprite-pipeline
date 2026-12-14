@@ -35,7 +35,70 @@ def single_crossing(plane="front"):
     return package
 
 
+def masked_crossing():
+    package = single_crossing("back")
+    spec = package.spec
+    wall = dict(id="arco", plane="back", frame_ms=40, frames=[spec.pop("front")])
+    spec["ambient"].insert(0, wall)
+    spec["occlusion_review"][0]["occluder_track"] = "arco"
+    # All but one pose duplicate the arch, concealing the wrong draw order.
+    for view in spec["views"].values():
+        for poses in view.values():
+            poses[0]["file"] = "front"
+    ready = spec["views"]["e"]["ready"]
+    ready.insert(0, dict(ready[0], file="head"))
+    return package
+
+
 class DepthTests(unittest.TestCase):
+    def test_first_pose_reveals_the_crossing_and_explicit_selection_is_authoritative(self):
+        package = masked_crossing()
+        spec = package.spec
+        rule = spec["occlusion_review"][0]
+        first = dict(direction="e", phase="ready", frame=1)
+        second = dict(first, frame=2)
+        for selected, expected in ((None, 32), ([first, second], 32), ([second], 0)):
+            with self.subTest(poses=selected):
+                if selected:
+                    rule["poses"] = selected
+                observed = review_occlusion(package)["observations"][0]
+                self.assertEqual(observed["painted_over"], expected)
+                self.assertEqual(observed["passed"], not expected)
+                if expected:
+                    self.assertEqual(observed["first_failure"],
+                                     dict(first, ambient_frame=2, phase_ms=20))
+        spec["ambient"].reverse()
+        rule["poses"] = [first, second]
+        self.assertTrue(require_authored_occlusion(package)["passed"])
+        del rule["poses"]
+        self.assertTrue(require_authored_occlusion(package)["passed"])
+
+    def test_only_identical_drawings_are_skipped_per_active_view_and_phase(self):
+        package = masked_crossing()
+        spec = package.spec
+        spec["ambient"][1]["direction"] = "e"
+        ready = spec["views"]["e"]["ready"]
+        package.images["copy"] = package.images["head"].copy()
+        ready.append(dict(ready[0], file="copy"))
+        ready.append(dict(ready[0], loaded=True))
+        ready.append(dict(ready[-1], socket=[12, 13]))
+        package.images["ammo"] = Image.new("RGBA", (1, 1), "red")
+        result = review_occlusion(package)["observations"][0]
+        self.assertEqual(result["sampled_poses"], 4 + len(PHASES) - 1)
+        self.assertEqual(result["painted_over"], 32)
+        spec["ambient"][0]["direction"] = "w"
+        self.assertEqual(review_occlusion(package)["observations"][0]["sampled_poses"], 0)
+
+    def test_last_pose_is_sampled_even_when_its_midpoint_falls_in_the_final_millisecond(self):
+        package = masked_crossing()
+        spec = package.spec
+        spec["views"]["e"]["reload"] = spec["views"]["e"]["ready"][::-1]
+        spec["views"]["e"]["ready"] = spec["views"]["e"]["reload"][:1]
+        spec["timing_ms"]["reload"] = 1
+        result = review_occlusion(package)["observations"][0]
+        self.assertEqual(result["painted_over"], 32)
+        self.assertEqual(result["first_failure"]["frame"], 2)
+
     def test_material_crosses_behind_and_emerges_in_the_window(self):
         result=review_occlusion(fixture())
         self.assertTrue(result["passed"],result)

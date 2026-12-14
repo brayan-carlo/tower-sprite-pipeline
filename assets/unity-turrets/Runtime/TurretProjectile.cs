@@ -15,6 +15,7 @@ namespace TowerSpritePipeline
         public SpriteRenderer VisibleRenderer { get { return overlay && overlay.enabled ? overlay : worldArt; } }
 
         private TurretActor source;
+        private TurretPatrol depthReference;
         private TurretDefinition definition;
         private Matrix4x4 launchFrame;
         private SpriteRenderer worldArt;
@@ -28,6 +29,7 @@ namespace TowerSpritePipeline
                 SceneManager.MoveGameObjectToScene(projectile, actor.gameObject.scene);
             TurretProjectile instance = projectile.AddComponent<TurretProjectile>();
             instance.source = actor;
+            instance.depthReference = actor.depthReference;
             instance.definition = actor.definition;
             instance.Flight = flight;
             instance.StartedAt = startedAt;
@@ -95,7 +97,8 @@ namespace TowerSpritePipeline
             double scale = Flight.Scale(age);
             transform.position = WorldPoint(pixel);
             definition.PlaceAmmo(worldArt.transform, Vector3.zero, angle, scale);
-            worldArt.sortingOrder = TurretActor.SortAt(transform.position.y);
+            worldArt.sortingOrder = depthReference ? depthReference.FlightOrderAt(transform.position.y)
+                                                   : TurretActor.SortAt(transform.position.y);
 
             // Inside its source canvas the shot can pass above the mechanism yet
             // behind the parapet. A temporary layer supplies that internal order.
