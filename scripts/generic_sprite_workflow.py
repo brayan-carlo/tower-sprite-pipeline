@@ -1066,6 +1066,7 @@ def record_visual_review(manifest_path, review_file):
 
 
 def export_artifacts(manifest_path, output_dir):
+    from sheet_workflow_state import checked_bytes
     path=Path(manifest_path).expanduser().resolve();m=None
     try:
         path,m=_load(path)
@@ -1083,18 +1084,24 @@ def export_artifacts(manifest_path, output_dir):
             if any(destination==p or p in destination.parents for p in (installed,SKILL_ROOT,path.parent)):
                 raise WorkflowError('WORKSPACE_NOT_ALLOWED')
             files=[Path(p) for value in m['artifact_paths'].values() for p in (value if isinstance(value,list) else [value])]
-            payloads={destination/p.name:p.read_bytes() for p in files}
-            payloads[destination/'visual-review.json']=Path(m['visual_review']['path']).read_bytes()
+            payloads={destination/p.name:checked_bytes(p,m['artifact_hashes'][str(p)],'ARTIFACT_TAMPERED') for p in files}
+            review=m['visual_review']
+            receipt=checked_bytes(review['path'],review['sha256'],'VISUAL_REVIEW_TAMPERED')
             if m.get('derivation'):
                 from sprite_alignment_workflow import export_provenance
                 payloads.update(export_provenance(m,destination))
-            for target,payload in payloads.items():
+            receipt_path=destination/'visual-review.json'
+            for target,payload in (*payloads.items(),(receipt_path,receipt)):
                 if target.exists() and (not target.is_file() or target.read_bytes()!=payload):raise WorkflowError('OUTPUT_CONFLICT')
             if _managed(m):_task_review_state(m,require_pass=True)
             destination.mkdir(parents=True,exist_ok=True)
             for target,payload in payloads.items():
                 target.parent.mkdir(parents=True,exist_ok=True);new_or_identical(target,payload)
             if any(target.read_bytes()!=payload for target,payload in payloads.items()):raise WorkflowError('OUTPUT_CONFLICT')
+            new_or_identical(receipt_path,receipt)
+            if (sha_file(receipt_path)!=review['sha256']
+                    or any(target.read_bytes()!=payload for target,payload in payloads.items())):
+                raise WorkflowError('OUTPUT_CONFLICT')
             exported={key:[str(destination/Path(p).name) for p in value] if isinstance(value,list) else str(destination/Path(value).name) for key,value in m['artifact_paths'].items()}
             return _result(DELIVERABLE,path,m,delivery_artifact_paths=exported,export_directory=str(destination))
     except (OSError,ValueError,KeyError,TypeError) as e:

@@ -18,6 +18,16 @@ def sha_file(path):
         for b in iter(lambda:f.read(1024*1024),b''):h.update(b)
     return h.hexdigest()
 
+def checked_bytes(path, digest, error='HASH_MISMATCH'):
+    """Return the exact buffer checked against an already approved digest."""
+    path = Path(path)
+    if path.is_symlink() or not path.is_file():
+        raise WorkflowError(error)
+    payload = path.read_bytes()
+    if hashlib.sha256(payload).hexdigest() != digest:
+        raise WorkflowError(error)
+    return payload
+
 def encoded(value):return (json.dumps(value,sort_keys=True,ensure_ascii=False,indent=2,allow_nan=False)+'\n').encode('utf-8')
 def scope_sha(value):return hashlib.sha256(encoded(value)).hexdigest()
 def read_json(path):

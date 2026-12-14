@@ -12,7 +12,7 @@ from PIL import Image
 import sheet_images as codec
 import native_alignment_source as native_source
 from sprite_alignment import POLICY, align_body_x
-from sheet_workflow_state import WorkflowError, atomic_json, encoded, new_or_identical, read_json, run_lock, scope_sha, sha_file
+from sheet_workflow_state import WorkflowError, atomic_json, checked_bytes, encoded, new_or_identical, read_json, run_lock, scope_sha, sha_file
 
 
 def _digest(payload):
@@ -469,8 +469,8 @@ def export_provenance(manifest, destination):
     """Return collision-safe additional payloads after verification."""
     verify_alignment(manifest)
     root=Path(manifest['source']['path']).parent
-    return {destination/'alignment'/name:(root/'derivation'/name).read_bytes()
-            for name in manifest['derivation']['files']}
+    return {destination/'alignment'/name:checked_bytes(root/'derivation'/name,digest,'ALIGNMENT_PROOF_INVALID')
+            for name,digest in manifest['derivation']['files'].items()}
 
 
 def main(argv=None):

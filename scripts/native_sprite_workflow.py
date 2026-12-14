@@ -16,7 +16,7 @@ from PIL import Image
 from generic_sprite_workflow import _review_target, _validate_visual_report
 from native_sheet_images import pixel_sha256, process_sheet, validate_source, diagnose_matte as _diagnose_matte
 from sheet_images import assemble_sheet, consistency_diagnostics, SheetImageError
-from sheet_workflow_state import (WorkflowError, atomic_json, encoded,
+from sheet_workflow_state import (WorkflowError, atomic_json, checked_bytes, encoded,
                                  new_or_identical, read_json, run_lock,
                                  scope_sha, sha_file)
 
@@ -166,16 +166,13 @@ def _context(m):
 def _verified_review_context(m, *, frames=None, qa=None):
     """Bind new-policy review completeness to checked pixels and QA, without repair."""
     a=m['attempts'][-1]
-    def checked_bytes(path):
-        payload=Path(path).read_bytes()
-        if hashlib.sha256(payload).hexdigest()!=a['artifact_hashes'][path]:
-            raise WorkflowError('HASH_MISMATCH')
-        return payload
+    def artifact_bytes(path):
+        return checked_bytes(path, a['artifact_hashes'][path])
     if frames is None:
         frames=[]
         for path in a['artifact_paths']['frames']:
-            with Image.open(io.BytesIO(checked_bytes(path))) as image:frames.append(image.convert('RGBA'))
-    if qa is None:qa=json.loads(checked_bytes(a['artifact_paths']['qa_report']))
+            with Image.open(io.BytesIO(artifact_bytes(path))) as image:frames.append(image.convert('RGBA'))
+    if qa is None:qa=json.loads(artifact_bytes(a['artifact_paths']['qa_report']))
     if len(frames)!=m['request']['frames']:raise WorkflowError('CONSISTENCY_INVALID')
     consistency=consistency_diagnostics(frames)
     if not isinstance(qa,dict) or consistency!=a.get('consistency') or consistency!=qa.get('consistency'):
@@ -187,6 +184,41 @@ def _geometry_target(m):
     a=m['attempts'][-1]
     return scope_sha({'scope':m['scope_sha256'],'attempt':a['number'],
         'raw':a['raw']['sha256'],'processing':a['processing_hashes']})
+
+
+def _verify_artifact_layout(request, attempt):
+    """Recover the role and frame order that the historical hash map omits."""
+    paths = attempt['artifact_paths']
+    hashes = attempt['artifact_hashes']
+    if not isinstance(paths, dict) or not isinstance(paths.get('sheet'), str) or request['frames'] != 8:
+        raise WorkflowError('ARTIFACT_LIST_INVALID')
+    directory = Path(paths['sheet']).parent
+    names = {'sheet':'sprite-sheet.png', 'preview_gif':'preview.gif', 'contact':'contact.png',
+             'qa_report':'qa.json'}
+    canvas = request['canvas']
+    if request.get('geometry_protocol'):
+        names.update(geometry='geometry.json', geometry_review='geometry-review.json',
+                     source_reference='source-reference.png')
+        canvas = attempt['geometry_summary']['canvas']
+    expected = {role:str(directory/name) for role, name in names.items()}
+    frames = [str(directory/f'frame-{i:02d}.png') for i in range(1, 9)]
+    if paths != {**expected, 'frames':frames} or set(hashes) != {*expected.values(), *frames}:
+        raise WorkflowError('ARTIFACT_LIST_INVALID')
+    if request.get('geometry_protocol') and read_json(paths['geometry'])['canvas'] != canvas:
+        raise WorkflowError('ARTIFACT_DIMENSIONS_INVALID')
+    w, h = canvas
+    dimensions = {name:(w, h) for name in paths['frames']}
+    dimensions[paths['sheet']] = (w*8, h)
+    dimensions[paths['preview_gif']] = (w, h)
+    dimensions[paths['contact']] = (4*min(w, 256), 2*(min(h, 256)+20))
+    if 'source_reference' in paths:
+        dimensions[paths['source_reference']] = (w, h)
+    for name, size in dimensions.items():
+        with Image.open(name) as image:
+            preview = name == paths['preview_gif']
+            if (image.size != size or image.format != ('GIF' if preview else 'PNG')
+                    or image.n_frames != (8 if preview else 1)):
+                raise WorkflowError('ARTIFACT_DIMENSIONS_INVALID')
 
 
 def _load(manifest, *, recover_task=False):
@@ -231,10 +263,7 @@ def _load(manifest, *, recover_task=False):
         if m['state']!=GEOMETRY and not current.get('geometry_validated'):
             raise WorkflowError('GEOMETRY_REVIEW_REQUIRED')
     if m['state'] in (READY, PASS, REJECT, ALIGNMENT):
-        listed = {str(p) for value in current['artifact_paths'].values()
-                  for p in (value if isinstance(value, list) else [value])}
-        if listed != set(current['artifact_hashes']):
-            raise WorkflowError('ARTIFACT_LIST_INVALID')
+        _verify_artifact_layout(m['request'], current)
         context=_verified_review_context(m) if requires_alignment else _context(m)
         if 'visual_review' in current:
             _validate_visual_report(context, current['visual_review'])
@@ -467,9 +496,8 @@ def export(manifest, destination):
         if destination == path.parent or path.parent in destination.parents:
             raise WorkflowError('WORKSPACE_NOT_ALLOWED')
         a = m['attempts'][-1]
-        payloads = {destination/Path(p).name:Path(p).read_bytes()
-                    for value in a['artifact_paths'].values()
-                    for p in (value if isinstance(value, list) else [value])}
+        payloads = {destination/Path(p).name:checked_bytes(p, digest)
+                    for p, digest in a['artifact_hashes'].items()}
         payloads[destination/'visual-review.json'] = encoded(a['visual_review'])
         payloads[destination/'delivery.json'] = encoded({
             'schema':SCHEMA,'state':PASS,'artifact_set_sha256':_review_target(_context(m)),

@@ -247,6 +247,10 @@ def _pin(entry, base, reference):
                     raise WorkflowError('CLIP_EXPORT_CHANGED')
         if _sha_file(destination / 'visual-review.json') != review_hash:
             raise WorkflowError('CLIP_EXPORT_CHANGED')
+        for name, digest in manifest.get('derivation', {}).get('files', {}).items():
+            evidence = destination / 'alignment' / name
+            if not evidence.is_file() or _sha_file(evidence) != digest:
+                raise WorkflowError('CLIP_EXPORT_CHANGED')
         if 'schema' in manifest:
             matches = [r for r in manifest.get('exports', []) if r['destination'] == str(destination)]
             if (len(matches) != 1 or matches[0]['status'] != 'EXPORTED'

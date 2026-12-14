@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 
 from generic_sprite_workflow import _review_target, _validate_visual_report
-from sheet_workflow_state import (WorkflowError, atomic_json, encoded,
+from sheet_workflow_state import (WorkflowError, atomic_json, checked_bytes, encoded,
                                  new_or_identical, read_json, sha_file)
 
 
@@ -94,12 +94,16 @@ def write_export(path, m, record, payloads):
         if target.exists() and (not target.is_file() or sha_file(target) != _hash(payload)):
             raise WorkflowError('OUTPUT_CONFLICT')
     destination.mkdir(parents=True, exist_ok=True)
-    names = sorted(payloads, key=lambda p: (Path(p).name in record['receipts'], str(p)))
-    for target in names:
-        safe_path(target)
-        new_or_identical(target, payloads[target])
-        if sha_file(target) != record['hashes'][Path(target).name]:
-            raise WorkflowError('OUTPUT_CONFLICT')
+    artifacts = sorted(target for target in payloads if target.name not in record['receipts'])
+    receipts = [destination/'visual-review.json', destination/'delivery.json']
+    for group, verify in ((artifacts, artifacts), (receipts, payloads)):
+        for target in group:
+            new_or_identical(safe_path(target), payloads[target])
+        # A later write can invalidate a previously copied file. Recheck the
+        # group before publishing receipts, and the entire export before PASS.
+        for target in verify:
+            if sha_file(safe_path(target)) != record['hashes'][target.name]:
+                raise WorkflowError('OUTPUT_CONFLICT')
     record['status'] = 'EXPORTED'
     record.pop('errors', None)
     atomic_json(path, m)
@@ -169,7 +173,8 @@ def reconcile_exports(path, m):
                     or a.get('visual_review', {}).get('decision') != 'pass'):
                 raise WorkflowError('VISUAL_REVIEW_REQUIRED')
             destination = safe_path(record['destination'])
-            payloads = {destination/Path(p).name:Path(p).read_bytes() for p in a['artifact_hashes']}
+            payloads = {destination/Path(p).name:checked_bytes(p, digest)
+                        for p, digest in a['artifact_hashes'].items()}
             payloads.update({destination/name:value.encode('utf-8')
                              for name, value in record['receipts'].items()})
             write_export(path, m, record, payloads)

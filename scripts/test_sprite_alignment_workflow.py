@@ -78,6 +78,96 @@ class AlignmentWorkflowTests(unittest.TestCase):
         import importlib.util
         self.assertIsNotNone(importlib.util.find_spec('sprite_alignment_workflow'))
 
+    def test_export_checks_captured_frame_receipt_and_proof_against_approved_hashes(self):
+        approved = self.review(aligned(self.generate(), self.root))
+        manifest = Path(approved['run_manifest'])
+        data = json.loads(manifest.read_text())
+        frames = data['artifact_paths']['frames']
+        receipt = Path(data['visual_review']['path'])
+        rejected = dict(json.loads(receipt.read_text()), decision='reject')
+        read, verify = Path.read_bytes, workflow._verify_visual_state
+        for target, replacement, reason in (
+                (Path(frames[0]), Path(frames[1]).read_bytes(), 'ARTIFACT_TAMPERED'),
+                (receipt, json.dumps(rejected).encode(), 'VISUAL_REVIEW_TAMPERED'),
+                (manifest.parent/'derivation/proof.json', b'{}', 'ALIGNMENT_PROOF_INVALID')):
+            with self.subTest(target=target.name):
+                ready = changed = False
+                def verified(m):
+                    nonlocal ready
+                    verify(m)
+                    ready = True
+                def concurrent_read(path):
+                    nonlocal changed
+                    if not ready or changed or path != target:
+                        return read(path)
+                    changed = True
+                    original = read(path)
+                    try:
+                        path.write_bytes(replacement)
+                        return read(path)
+                    finally:
+                        path.write_bytes(original)
+                destination = self.root/('out-' + target.name)
+                with patch.object(workflow, '_verify_visual_state', verified), patch.object(Path, 'read_bytes', concurrent_read):
+                    result = workflow.export_artifacts(manifest, destination)
+                self.assertTrue(changed)
+                self.assertFalse(result['delivery_allowed'])
+                self.assertEqual(result['block_reason'], reason)
+                self.assertFalse(destination.exists())
+        self.assertTrue(workflow.export_artifacts(manifest, self.root/'restored')['delivery_allowed'])
+
+    def test_export_checks_complete_destination_after_writing_the_review(self):
+        approved = self.review(aligned(self.generate(), self.root))
+        destination = self.root/'delivery'
+        write = workflow.new_or_identical
+        def change_after_receipt(target, payload):
+            write(target, payload)
+            if target.name == 'visual-review.json':
+                (destination/'frame-01.png').write_bytes(b'changed')
+        with patch.object(workflow, 'new_or_identical', change_after_receipt):
+            result = workflow.export_artifacts(approved['run_manifest'], destination)
+        self.assertFalse(result['delivery_allowed'])
+        self.assertEqual(result['block_reason'], 'OUTPUT_CONFLICT')
+
+    def test_sequence_rechecks_exported_alignment_evidence_before_composing_reviewing_or_inspecting(self):
+        import sprite_sequence as sequence
+        from sheet_workflow_state import WorkflowError
+        from test_sprite_sequence import SequenceTests, write
+        approved = self.review(aligned(self.generate(), self.root))
+        export = self.root/'export'
+        manifest = approved['run_manifest']
+        self.assertTrue(workflow.export_artifacts(manifest, export)['delivery_allowed'])
+        clip = dict(run_manifest=manifest, artifact_set_sha256=approved['artifact_set_sha256'],
+                    pivot=[40, 40], export_directory=str(export))
+        reference = dict(landmark='Aligned torso center', source_point=[40, 40])
+        plan = write(self.root/'plan.json', dict(schema='sprite_sequence_v1', pivot_reference=reference, clips=[clip, clip]))
+        self.output = self.root/'sequence'
+        candidate = sequence.compose(plan, self.output)
+        report = write(self.root/'seams.json', SequenceTests.reviewed(self, candidate))
+        self.assertTrue(sequence.review(plan, self.output, report)['delivery_allowed'])
+        for name in ('proof.json', 'annotations.json', 'parent-preview.gif', 'input-01.png'):
+            evidence = export/'alignment'/name
+            original = evidence.read_bytes()
+            for operation in ('replace', 'delete'):
+                with self.subTest(evidence=name, operation=operation):
+                    try:
+                        if operation == 'replace':
+                            evidence.write_bytes(b'changed')
+                        else:
+                            evidence.unlink()
+                        with self.assertRaisesRegex(WorkflowError, 'CLIP_EXPORT_CHANGED'):
+                            sequence.inspect(plan, self.output)
+                        with self.assertRaisesRegex(WorkflowError, 'CLIP_EXPORT_CHANGED'):
+                            sequence.review(plan, self.output, report)
+                        with self.assertRaisesRegex(WorkflowError, 'CLIP_EXPORT_CHANGED'):
+                            sequence.compose(plan, self.root/'unverified')
+                    finally:
+                        evidence.write_bytes(original)
+        self.assertFalse((self.root/'unverified').exists())
+        result = sequence.inspect(plan, self.output)
+        self.assertTrue(result['delivery_allowed'])
+        self.assertEqual(result['sequence_sha256'], candidate['sequence_sha256'])
+
     def test_derivative_full_review_export_and_replay_preserve_parent(self):
         r=self.generate();parent=Path(r['run_manifest']).parent
         before={str(p):p.read_bytes() for p in parent.rglob('*') if p.is_file()}
