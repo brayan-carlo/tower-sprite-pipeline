@@ -4,15 +4,21 @@ Use this workflow for a new side-facing walk, run or attack. The user supplies a
 
 ## Source and route
 
+For new paid profiles, the agent inspects the original PNG at native size. Record a distinctive feature and a material sample, including the outline, palette, local contrast and size of details. If the source does not support either observation, stop at `NEEDS_SOURCE_REVIEW`. Replace the example below with observations from the actual image. Compare key poses against the PNG and preserve approved motion when correcting appearance.
+
 Inspect the original at a useful scale. Choose two visible lengths that can be compared at like angles, such as skull width and forearm plate width. Describe which limb holds the weapon or how each accessory attaches. For a bare-handed or unarmed creature, record the visible limbs. Choose one attack justified by the image when the user requests a generic attack. A specified bite, thrust or descending swing takes precedence.
 
-Example agent input for `generate --subject-file <file>` on a sword attack
+Example agent input for `generate --require-appearance --subject-file <file>` on a sword attack
 
 ```json
 {
   "anatomy": "biped",
   "equipment": "The near hand holds the sword at its hilt; the opposite forearm carries the round shield.",
   "scale_anchors": ["skull width", "sword blade length"],
+  "appearance": {
+    "features": "A single light notch interrupts the dark outline of the shield.",
+    "surface": "The blue-gray cloth uses muted shadows and sparse two-pixel cream highlights."
+  },
   "attack_method": "One descending sword swing, loading through the knees and torso, then recovering behind the shield."
 }
 ```

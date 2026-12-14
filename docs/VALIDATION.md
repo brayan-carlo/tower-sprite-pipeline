@@ -1,5 +1,30 @@
 # Publication validation
 
+## 13 December 2026 review
+
+The installed and public copies share the new runtime checks. The inventory covers 247 skill files and 19 gallery files. The public distribution keeps the gallery links and portable fixture handling. Private QA artwork and internal planning notes stay outside the checkout.
+
+| Check | Evidence |
+| --- | --- |
+| Recovery and spending | 18 targeted checks passed for contention, interruption, terminal cleanup, exact identifiers and the 5 MiB journal limit. The provider was simulated. |
+| Request routing | Replayed 51 planning examples and 13 workflow requests. The local-only cases made no provider calls. Quote-only used GET and created no job or reservation. |
+| Transport | 174 Node tests passed offline. Python integration tests exercise the real SDK with a simulated network. |
+| GIF and pixels | The same 40 cases passed on Pillow 10.4.0 and 13.0.0. Eight synthetic comparisons matched across versions. |
+| Delivery | Changed frames, review bytes, destination data, native order or alignment proofs block export or sequence verification. |
+| Depth and visibility | The defective 32-pixel pose blocked export. Map-coordinate ordering passed at 50, 100 and 256 pixels per unit. Missing fauna and incorrect loop counters failed validation. |
+
+For a focused check from the root of a development clone, run the following in PowerShell with the test dependencies available.
+
+```powershell
+python -B -m unittest discover -s scripts -p "test_skill_installation.py"
+python -B -m unittest discover -s scripts -p "test_sprite_request_policy.py"
+python -B -m unittest discover -s scripts -p "test_managed_run_recovery.py"
+python -B -m unittest discover -s scripts -p "test_task_integrity.py"
+python -B examples/build.py --check
+```
+
+For broader coverage use the discovery and Node commands below. The checks cover process termination on a local filesystem. They do not establish power-loss durability or a provider invoice. Visual verification in the Unity Editor remains pending. Follow the [Play mode checks](../references/unity-turrets.md#verificar-la-entrega) before accepting a scene.
+
 ## 11 December 2026 reliability corrections
 
 The six corrections cover shared Node/Python manifest locking, abandoned-lock recovery, atomic budget event publication, directional turret occlusion, local GIF palette preservation and Unity patrol support when mirrored. The public copy preserves its existing gallery references and optional-fixture handling. The corrected runtime and regression files match the reviewed installed skill.

@@ -89,6 +89,8 @@ Missing proof blocks with `ALIGNMENT_REQUIRED`; malformed or changed evidence bl
 
 ## Integrity and compatibility
 
+Export captures and checks each approved file, including the review and alignment evidence. It publishes the verified bytes and verifies the destination. Sequence inspection and review also verify the exported alignment files. If a file differs, keep the conflicting output intact. Restore the exact reviewed evidence or export to a separate empty location.
+
 ### Native candidates
 
 New native sheet/articulated scopes seal the same policy. Complete the native geometry, support, component, equipment and motion review required by that profile FIRST. A native semantic pass returns `READY_FOR_ALIGNMENT`, with delivery false; native `export`, `adopt-export` and export recovery cannot bypass this state. The native candidate preserves its original rendering and its review. Do not reduce that review to the generic seven checks.

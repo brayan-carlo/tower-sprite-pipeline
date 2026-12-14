@@ -1,5 +1,7 @@
 # Coverage and known limits
 
+The December 13 update covers price-only requests, per-action timing, source appearance checks, interrupted attempts and export integrity. New Unity packages rank depth by the map's support heights. Python and runtime tests cover the ordering. Visual confirmation in Unity Play mode is pending.
+
 The 11 December 2026 update adds articulated turrets, directional ambient tracks, Unity export and video continuity review to the existing character and map workflows. The evidence below distinguishes what the tools support from what someone has actually seen in motion.
 
 | Area | Evidence in this release | Open question |

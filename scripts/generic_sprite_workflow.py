@@ -187,7 +187,8 @@ _QUOTE = re.compile(
 _NO_SPEND = re.compile(
     r"\b(?:no (?:generes?|generar|gastes?|gastar|envies|subas|ejecutes|reanudes)|sin (?:gastar|generar|costo|gastos)|"
     r"(?:do not|don't|dont|never) (?:generate|spend|submit|upload|run|resume)|"
-    r"without (?:spending|generating|uploading)|no (?:generation|spending|charges?|uploads?))\b")
+    r"without (?:spending|generating|uploading)|no (?:generation|spending|charges?|uploads?)|"
+    r"(?:solo|solamente) (?:planifica(?:r)?|el plan)|(?:plan|planning) only|(?:only|just) plan)\b")
 
 
 def _intent(options):
@@ -246,7 +247,8 @@ def quote(options, *, transport=None):
         if options.get('request_text'):
             plan = plan_request(options['request_text'], options.get('source_orientation'),
                                 frames=options.get('frames'), frame_ms=options.get('frame_ms'))
-            if plan['state'] == 'BLOCKED':
+            if plan['state'] == 'BLOCKED' or (plan['state'] == 'NEEDS_INPUT'
+                                               and views.requests_all_views(options['request_text'])):
                 return plan
             clips = plan['clips']
         if not clips:
@@ -2220,7 +2222,25 @@ def generate(options:dict,*,transport=None)->dict:
         return _create_run(prepared,poll,transport)
     except Exception as error:return _result('RUNTIME_REQUIRED' if getattr(error,'code',None)=='RUNTIME_REQUIRED' else 'BLOCKED',reason=getattr(error,'code','WORKFLOW_INTERRUPTED'),task_snapshot=validated_task)
 
-def resume(manifest_path,*,transport=None,poll_seconds=45)->dict:
+def _restricted_run(manifest_path, transport, **options):
+    intent = _intent(options)
+    if intent == 'QUOTE':
+        try:
+            _, manifest, _ = _read_scope(Path(manifest_path).expanduser().resolve())
+            request = manifest['request']
+            return quote(dict(strategy=request['route'], video_model=request.get('video_model'),
+                              task_manifest=request.get('task_ref',{}).get('task_manifest')), transport=transport)
+        except (OSError, ValueError, KeyError, TypeError):
+            return _result('QUOTE_PENDING', reason='PRICE_NOT_VERIFIABLE')
+    if intent:
+        return _result(intent, next_action='plan_locally')
+    return None
+
+
+def resume(manifest_path,*,transport=None,poll_seconds=45,request_text=None,local_only=False)->dict:
+    restricted = _restricted_run(manifest_path, transport, request_text=request_text, local_only=local_only)
+    if restricted:
+        return restricted
     path=Path(manifest_path).expanduser().resolve();m=None
     try:
         poll=_poll(poll_seconds)
@@ -2240,17 +2260,11 @@ def resume(manifest_path,*,transport=None,poll_seconds=45)->dict:
         # Do not mutate outside the lock, particularly after scope/tamper failures.
         return _result('RUNTIME_REQUIRED' if code=='RUNTIME_REQUIRED' else 'BLOCKED',path,m,code,code=='WORKFLOW_INTERRUPTED')
 
-def revise(manifest_path,feedback,*,transport=None,poll_seconds=45,correction=None):
-    intent = _intent({'request_text':feedback})
-    if intent == 'QUOTE':
-        try:
-            request = read_json(Path(manifest_path))['request']
-            return quote(dict(strategy=request['route'], video_model=request.get('video_model'),
-                              task_manifest=request.get('task_ref',{}).get('task_manifest')), transport=transport)
-        except (OSError, WorkflowError, ValueError, KeyError, TypeError):
-            return _result('QUOTE_PENDING', reason='PRICE_NOT_VERIFIABLE')
-    if intent:
-        return _result(intent, next_action='plan_locally')
+def revise(manifest_path,feedback,*,transport=None,poll_seconds=45,correction=None,request_text=None,local_only=False):
+    restricted = _restricted_run(manifest_path, transport, request_text=request_text, description=feedback,
+                                 local_only=local_only)
+    if restricted:
+        return restricted
     path=Path(manifest_path).expanduser().resolve();m=None
     try:
         if not isinstance(feedback,str) or not 1<=len(feedback.strip())<=2000:raise WorkflowError('FEEDBACK_REQUIRED')
@@ -2317,7 +2331,10 @@ def main(argv=None):
     planner.add_argument('--source-orientation');planner.add_argument('--frames',type=int);planner.add_argument('--frame-ms',type=int)
     for name in ['resume','inspect','revise']:
         sub=commands.add_parser(name);sub.add_argument('--run-manifest',required=True)
-        if name!='inspect':sub.add_argument('--poll-seconds',type=float,default=45)
+        if name!='inspect':
+            sub.add_argument('--poll-seconds',type=float,default=45)
+            sub.add_argument('--request',dest='request_text')
+            sub.add_argument('--local-only',action='store_true')
         if name=='revise':sub.add_argument('--feedback',required=True);sub.add_argument('--correction-file')
     review_parser=commands.add_parser('review');review_parser.add_argument('--run-manifest',required=True);review_parser.add_argument('--review-file',required=True)
     raw_parser=commands.add_parser('review-raw');raw_parser.add_argument('--run-manifest',required=True);raw_parser.add_argument('--review-file',required=True)
@@ -2332,11 +2349,14 @@ def main(argv=None):
     elif command=='quote':result=quote(options)
     elif command=='plan':result=plan_request(options['request'], options['source_orientation'], frames=options['frames'], frame_ms=options['frame_ms'])
     elif command=='inspect':result=inspect(options['run_manifest'])
-    elif command=='resume':result=resume(options['run_manifest'],poll_seconds=options['poll_seconds'])
+    elif command=='resume':result=resume(options['run_manifest'],poll_seconds=options['poll_seconds'],
+                                         request_text=options['request_text'],local_only=options['local_only'])
     elif command=='review':result=record_visual_review(options['run_manifest'],options['review_file'])
     elif command=='review-raw':result=review_raw(options['run_manifest'],options['review_file'])
     elif command=='select-frames':result=select_frames(options['run_manifest'],options['indices'],stride_contacts=options['stride_contacts'])
     elif command=='export':result=export_artifacts(options['run_manifest'],options['output_dir'])
-    else:result=revise(options['run_manifest'],options['feedback'],poll_seconds=options['poll_seconds'],correction=read_json(options['correction_file']) if options.get('correction_file') else None)
+    else:result=revise(options['run_manifest'],options['feedback'],poll_seconds=options['poll_seconds'],
+                       request_text=options['request_text'],local_only=options['local_only'],
+                       correction=read_json(options['correction_file']) if options.get('correction_file') else None)
     print(json.dumps(result,ensure_ascii=False));return 0 if result['state'] in {READY,DELIVERABLE,'QUOTED','LOCAL_ONLY','GENERATION_SUPPRESSED','PENDING','NEEDS_INPUT','NEEDS_SOURCE_REVIEW','NEEDS_VIEW_GUIDES','CLIPS_PLANNED','GUIDE_IMAGE_READY',motion_review.REQUIRED,motion_review.APPROVED,sheet_review.UNCERTAIN} else 2
 if __name__=='__main__':raise SystemExit(main())

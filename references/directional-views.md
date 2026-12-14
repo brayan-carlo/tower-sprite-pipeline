@@ -4,6 +4,10 @@ El usuario proporciona el personaje, la acción y la vista. Codex identifica la 
 
 ## Qué producir
 
+«Caminá en ocho direcciones» planifica frente, espalda, izquierda, derecha, frontal izquierda, frontal derecha, trasera izquierda y trasera derecha. También admite ataques y ambos pedidos juntos. «Walk and attack in eight directions» separa 16 clips. Las vistas de cámara siguen el rumbo explícito, con el norte hacia el fondo y el sur hacia la cámara. Para una acción incompatible, pedí una aclaración antes de generar.
+
+El ataque nuevo usa 8 cuadros de 150 ms también de perfil. Las opciones explícitas de cuadros y demora tienen prioridad sobre el texto. En «camina hacia el oeste en 6 cuadros de 80 ms y ataca en 4 cuadros de 120 ms», la duración total es 960 ms. Planificar y revisar las guías no autoriza a generar la serie.
+
 | Pedido | Clips | Cadencia predeterminada |
 |---|---|---|
 | «Correr de manera salvaje hacia la derecha» o una carrera hacia la izquierda | Una carrera lateral que conserva la intensidad solicitada | 8 × 100 ms, en bucle |
@@ -55,8 +59,8 @@ El registro identifica por contenido tanto las medidas y las manos como la foto 
 Usa un objetivo por clip en la contabilidad compartida. `requirements` del giro incluye obligatoriamente `start_orientation`, además de cuadros y cadencia acordados. Los objetivos de ataque y caminata emplean su propia orientación. La interfaz normal acepta el pedido natural y las observaciones de la fuente. Para un giro explícito, `--action walk_turn --start-orientation left --orientation front` equivale a la frase natural.
 
 ```text
-python scripts/generic_sprite_workflow.py generate --source ORIGINAL.png --request "ataque frontal descendente con espada" --subject-file SUJETO.json --guide-library BIBLIOTECA --task-manifest TASK --target-id attack-front
-python scripts/generic_sprite_workflow.py generate --source ORIGINAL.png --request "gira caminando de izquierda a frente" --subject-file SUJETO.json --guide-library BIBLIOTECA --task-manifest TASK --target-id turn-left-front
+python scripts/generic_sprite_workflow.py generate --source ORIGINAL.png --request "ataque frontal descendente con espada" --require-appearance --subject-file SUJETO.json --guide-library BIBLIOTECA --task-manifest TASK --target-id attack-front
+python scripts/generic_sprite_workflow.py generate --source ORIGINAL.png --request "gira caminando de izquierda a frente" --require-appearance --subject-file SUJETO.json --guide-library BIBLIOTECA --task-manifest TASK --target-id turn-left-front
 ```
 
 Incluye `attack_method` en el perfil del ataque. Al omitir la estrategia para un movimiento nuevo, la fachada elige el modelo de video según la cotización y el saldo de la tarea. El giro anima un solo clip entre la guía inicial y la final. En un bucle, la guía inicial también fija el cierre. `--strategy auto` explícito conserva H3 para estas vistas y los manifiestos anteriores conservan su elección. Una hoja estática solicitada explícitamente usa el PNG suministrado y su propia revisión. [Selección de modelos](generic-sprite-sheet-workflow.md#model-selection-for-new-motion)

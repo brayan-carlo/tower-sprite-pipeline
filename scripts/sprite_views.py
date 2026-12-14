@@ -207,6 +207,10 @@ def _explicit_view(text, guide):
         return normalize_view(text, guide)
 
 
+def requests_all_views(text):
+    return isinstance(text, str) and bool(_ALL_VIEWS.search(_fold(text)))
+
+
 def parse_request(text, source_orientation=None, *, allow_unoriented=False):
     """Return one target per ordered action. A later stage inherits the outgoing view."""
     if not isinstance(text, str) or not text.strip():
@@ -214,7 +218,7 @@ def parse_request(text, source_orientation=None, *, allow_unoriented=False):
     current = normalize_view(source_orientation)
     stages = []
     clauses = _clauses(text.strip())
-    if _ALL_VIEWS.search(_fold(text)):
+    if requests_all_views(text):
         actions = []
         for clause in clauses:
             action = _action(clause)

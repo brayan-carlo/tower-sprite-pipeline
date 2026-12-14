@@ -1,5 +1,7 @@
 # Publication scope and provenance
 
+The December 13 update includes recovery and budget checks, read-only pricing, view planning, source observations, approved artifact verification, GIF checks, map visibility and Unity depth ordering. The root of the checkout is the skill directory. Synthetic test inputs stay separate from private review evidence.
+
 This is the public distribution of Tower Sprite Pipeline. It packages the character and map workflows, articulated turrets, Unity export, local tools and a reproducible gallery. The 11 December reliability update also includes submission recovery, atomic budget events, directional occlusion, GIF palette preservation and mirrored support positioning. The installed development copy and private run history are kept separately.
 
 ## What ships

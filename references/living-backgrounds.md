@@ -41,7 +41,7 @@ En el nivel superior, `fauna_variant` nombra la variante del GIF (p. ej. `cuervo
 
 ## Construcción y reproducción
 
-Desde la raíz de la skill, usa Python con Pillow, NumPy y FFmpeg. El [ejemplo del puesto lunar](../README.md#probar-un-mapa) incluye el arte y una receta ejecutable para comprobar la instalación.
+Desde la raíz de la skill, usa Python con Pillow, NumPy y FFmpeg. El [ejemplo del puesto lunar](../README.md#animate-a-game-map) incluye el arte y una receta ejecutable para comprobar la instalación.
 
 ```text
 python -B scripts/background_scene.py original.png receta.json directorio-nuevo --approved
@@ -78,6 +78,8 @@ Para una capa nueva, omitir `strategy` también elige el modelo mediante los pre
 Reproduce el clip a la cadencia de juego y usa `review_raw` para documentar cada par seleccionado, incluido el cierre del bucle. Sigue la unión del ala con el tórax, la costura del paño o el eje de la pieza a través de ambas poses. Usa `select_frames` si el mismo clip contiene una transición mejor. Tras la limpieza, devuelve los PNG al origen y plano de su capa, conserva las demás pistas y comprueba cómo el animal aparece o queda oculto al componerlo con los sólidos del mapa. [Selección de modelos](generic-sprite-sheet-workflow.md#model-selection-for-new-motion) · [Revisión de transiciones](lateral-action-review.md#reviewing-adjacent-frames)
 
 ## Revisión
+
+Verificá en el GIF decodificado que la fauna solicitada siga visible frente al ambiente sin fauna. El agua, las hojas u otros cambios de fondo no cuentan como movimiento de un ave ausente. Tanto la revisión independiente como la exportación comprueban la visibilidad y la repetición infinita cuando la receta la pide.
 
 En mapas con transparencia, las capas ambientales marcadas `blend=source-atop` colorean la superficie existente. Para reproducirlas, mezclar los canales RGB usando el alfa del recorte como peso y conservar el alfa del destino. Para las demás capas se usa la composición alfa normal. El fondo totalmente transparente sigue dejando ver el juego por debajo.
 

@@ -17,6 +17,8 @@ Defaults are 8 frames at 150 ms per frame for a new attack and 100 ms for a walk
 
 ### Check the current request before spending
 
+On `resume` or `revise`, pass the user's new conditions through `--request` or the Python keyword `request_text`. A quote for an existing run uses the stored route and model without advancing the run. Use `--local-only` or `local_only=True` to prevent all FAL traffic. A planning-only request cannot start a generation.
+
 A local-only instruction such as “sin FAL” prevents all provider traffic. “No generes” or “without spending” permits local planning. For “solo cotizá” or “just get a quote”, use `quote` or Python `quote(options)`. It needs no image. Include an existing task to report the remaining estimate. A quote uses pricing GETs only. It never uploads, reserves funds, opens a job or authorizes a subsequent action. `QUOTED` reports the estimated primary cost, possible cleanup and total in USD. `fits_budget` uses the smaller applicable budget. `QUOTE_PENDING` means the price is unverified.
 
 ```powershell

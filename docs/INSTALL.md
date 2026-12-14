@@ -68,6 +68,8 @@ All four gallery examples passed validation on macOS.
 
 ## Install the skill in Codex
 
+The checkout root contains `SKILL.md`. If you use the GitHub skill installer, select the repository root with `--path . --name tower-sprite-pipeline`. Restart Codex after installation and open a fresh chat. Test planning locally with `python -B scripts/generic_sprite_workflow.py plan --request "walk in eight directions"`. This should list eight independent clips.
+
 For a new user-level installation, clone this repository directly into your user skills directory. Choose a separate path for experimenting if you already maintain an installed copy.
 
 ```powershell
@@ -96,6 +98,8 @@ node --test scripts/test_fal_sheet_transport.mjs scripts/test_fal_sheet_task_tra
 PyYAML enables independent Unity serialization tests. Optional UnityYAMLMerge, UnityEngine references, Windows CLR tools and archived art fixtures enable additional cases. The historical raster tests also require their validated Python/Pillow decoder; set `TOWER_SPRITE_PYTHON_EXE` and `TOWER_SPRITE_PYTHON` to that interpreter. See the [validation record](VALIDATION.md) for the tested environment and skips.
 
 ## Use FAL for new motion
+
+For prices only, use `python -B scripts/generic_sprite_workflow.py quote --request "walk left, quote only"`. Live quotes need price access. No image or job is required. A `QUOTE_PENDING` result means there is no verified estimate. “Sin FAL” keeps the whole request local. See the [request and budget rules](../references/generic-sprite-sheet-workflow.md#check-the-current-request-before-spending).
 
 Set `FAL_KEY` in the account or process environment used by Codex. On Windows, use **Edit environment variables for your account**, then reopen the application to load the value. The workflow reads the process environment or the Windows user environment. Keep the key out of the repository, command arguments, issue bodies and chat messages.
 

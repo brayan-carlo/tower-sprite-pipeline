@@ -50,6 +50,13 @@ class ManagedRecoveryTests(unittest.TestCase):
             with ThreadPoolExecutor(1) as pool:
                 result = pool.submit(workflow.resume, path, transport=case.transport, poll_seconds=0).result(60)
             observed.append((result['block_reason'], before == path.read_bytes()))
+            child = subprocess.run(
+                [sys.executable, '-B', '-c',
+                 "import sys,json,generic_sprite_workflow as g; "
+                 "print(json.dumps(g.resume(sys.argv[1],transport=lambda *_:sys.exit(3),poll_seconds=0)))",
+                 str(path)], cwd=Path(__file__).parent, capture_output=True, timeout=60, check=True)
+            self.assertEqual(json.loads(child.stdout)['block_reason'], 'RUN_LOCKED')
+            self.assertEqual(before, path.read_bytes())
 
         def on_write(path, value):
             write(path, value)

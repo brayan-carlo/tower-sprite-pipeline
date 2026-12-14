@@ -256,6 +256,8 @@ It does not trust the previously stored global report. It writes
 
 ## Visual and Unity stop
 
+Decode the delivered GIF and check the visible timeline, duration and loop setting. Intentional holds can share a decoded frame if their combined delay is preserved. A cycle whose visible poses collapse to a still after palette reduction fails assembly and replay. Keep the accepted inputs intact when diagnosing a failed preview.
+
 `READY_FOR_VISUAL_REVIEW` is the automation ceiling. Do not copy any candidate
 into Unity, modify project assets, or claim approval from a technical pass.
 Only Nicolas can record the visual decision; after explicit approval, follow

@@ -8,6 +8,15 @@ Convierte un PNG de personaje en una hoja de sprites animados, un mapa en un GIF
 
 Pega un bloque completo en un chat de Codex con la skill instalada. Para los personajes, adjunta un PNG del personaje aislado. Puedes probar las caminatas y el martillazo con la guardiana del repositorio. [Instalar la skill](docs/INSTALL.md#install-the-skill-in-codex) · [PNG de la guardiana](examples/quarry-guardian/source.png)
 
+### Planificar o cotizar antes de generar
+
+- «Caminá y atacá en ocho direcciones. Solo planificá». El plan separa 16 clips y enumera las vistas necesarias.
+- «Caminá hacia el oeste en 6 cuadros de 80 ms y atacá en 4 cuadros de 120 ms». La secuencia dura 960 ms.
+- «Caminá a la izquierda. Solo cotizá». Codex consulta precios y el saldo de la tarea si existe, sin subir imágenes ni reservar dinero.
+- «Caminá a la izquierda, sin FAL». Todo el trabajo queda en local.
+
+Antes de generar movimiento de pago, Codex comprueba un rasgo distintivo, una muestra del material y la escala en el PNG original. Si falta evidencia, la generación se detiene antes de gastar.
+
 ### Caminatas y ataques
 
 **Caminata de perfil hacia ambos lados**

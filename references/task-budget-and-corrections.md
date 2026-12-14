@@ -101,6 +101,12 @@ Previously attempted equivalent generation mechanisms remain closed under this p
 
 ## Price, submission and recovery
 
+Apply the current instruction before opening a task or resuming work. For a sprite quote, use `generic_sprite_workflow.py quote` and pass the existing task when available. The command only reads prices and the local balance. A local-only instruction prohibits pricing requests too. If rates are unverified, report `QUOTE_PENDING`.
+
+The run lock covers initialization, updates and error handling. A new attempt records its identity, previous state, prompt and correction in `pending_attempt` before the ledger event or folder. Use `resume` on that manifest after interruption. Repeating an identical correction can finish the same attempt. `inspect` only reports state. Conflicting files, identifiers or prior evidence require investigation. Avoid manually creating attempt folders or editing the journal.
+
+New journal records are limited to 5 MiB including their encoded envelope. Supply exact identifiers without surrounding whitespace. A confirmed terminal failure, rejection or cancellation may free only the unused cleanup reservation after matching the provider identifier and state evidence. A pending or uncertain send retains the reservation. Never resubmit a job to recover its status.
+
 New continuity clips use a read-only account price lookup to pick a preset before opening a run. Compare the estimate for six seconds (five requested plus one reserved) plus one possible cleanup with the shared remaining balance. The usual limit is two primary attempts. Each attempt must fit on its own after retained reservations. The isolated map or turret layer adapter allows one primary attempt for its sealed layer. [Model selection](generic-sprite-sheet-workflow.md#model-selection-for-new-motion)
 
 Before the first POST the facade obtains a fresh quote for the configured job and reserves the full primary-plus-cleanup plan. Cleanup's future source has a sealed deferred plan and becomes executable only after the exact completed primary is verified. Repricing must fit the same cap; a lower quote does not erase retained exposure. A failed or unknown submission is not a refund. Do not manually edit reservations or create another task/run to bypass a refusal.

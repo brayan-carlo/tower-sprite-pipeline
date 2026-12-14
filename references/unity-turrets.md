@@ -46,6 +46,10 @@ Usá un archivo de salida nuevo para cada exportación. El paquete contiene los 
 
 ## Verificar la entrega
 
+En paquetes nuevos, la escena y la patrulla usan las alturas de apoyo del mapa. La escala del arte sólo cambia el tamaño de los sprites. Al coincidir dos apoyos, el actor móvil aparece delante de la torre. Los paquetes anteriores sin esta tabla de alturas conservan su cálculo histórico. Se rechazan más de 16.000 alturas distintas o apoyos que resultarían indistinguibles al convertir las coordenadas a `float32`.
+
+Para comprobar la profundidad, importá un paquete aislado por cada escala de 50, 100 y 256 píxeles por unidad. En Play, mantené el apoyo de la torre en Y 45 del mapa. El actor debe verse detrás en Y 44 y delante en Y 45 e Y 46. Repetí con el actor invertido desde el inicio y en los dos cambios de sentido. Registrá capturas de cada cruce y verificá que los pies sigan el recorrido sin saltos al cambiar de lado.
+
 - Cuando una receta indica `articulation_recipe`, el exportador verifica las ocho vistas y los movimientos declarados con la escala efectiva del mapa. Ante un fallo indica la torreta y el punto o cuadro que necesita corrección. Para varias torres procesa un conjunto de PNG decodificados por vez.
 - Para un paquete articulado, compará las poses horneadas del editable con las imágenes a las que apunta la definición del prefab. Comprobá un cuadro previo a la suelta y el primero de vuelo en la misma dirección. Si hay una oclusión interna, verificá los niveles que declara la receta. Un marco intermedio se importa como pista fija de un cuadro entre el detalle interior y el equipo exterior. El video reconstruido del mapa debe usar los assets y la escala que se extrajeron del archivo publicado.
 - Reabrí el **archivo final**. Comprobá sus GUID y referencias a sprites y scripts, que haya una instancia vinculada por diseño solicitado, que sus pies usen la escala del mapa y que apunten al mismo enemigo de la escena. Verificá la orientación inicial y la posición del proyectil acoplado en cada prefab.

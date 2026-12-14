@@ -83,6 +83,8 @@ Para probar otro recorrido desde Python, cargá el paquete con `load_package` de
 
 ## Aceptación
 
+Comprobá cada pose distinta de cada fase activa y cada cuadro ambiental aplicable en la dirección que se dibuja. Una selección explícita de la receta limita las poses. Para pistas globales revisá las ocho direcciones. Los cruces requieren que la pista y el oclusor estén activos juntos. Sin muestras aplicables, la revisión queda pendiente. Si la receta exige repetición infinita, verificá que el GIF incluya ese contador.
+
 Cuando la receta incluye `occlusion_review`, la revisión automática examina
 cada cuadro ambiental en todas las fases: una pista direccional se comprueba
 en su rumbo activo y una global en las ocho vistas. Las `poses` explícitas

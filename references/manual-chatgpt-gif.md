@@ -18,6 +18,10 @@ Intake requires a decodable GIF with at least two distinct visible frames and po
 
 The importer uses its own `GifImageFile` adapter to retain global and local palettes, including an initial identity-gray palette followed by colored frames. It preserves transparency and disposal methods 1, 2 and 3 without changing Pillow's global decoder registration or loading policy. The import and common preparation path are tested with external Pillow 10.4.0 and 13.0.0 environments. A small known GIF checks the private palette hook before intake; `GIF_DECODER_UNSUPPORTED` requires a compatible external runtime and produces no intake files. File, canvas, frame-count and cumulative pixel limits still apply.
 
+The importer checks the block lengths, pending image controls, frame data and trailer before publishing. Preparation and rendering recheck the per-frame delays, total and loop extension against the original bytes. Keep the original intake available. New GIF preparations use `local_comparison_prepared_v2` with `gif_evidence`. Video preparations keep v1.
+
+For a historical GIF preparation in v1, provide the original `intake.json` path as `intake_path` in the rendering settings. Missing evidence returns `GIF_INTAKE_REQUIRED`. If the intake is lost, import the retained original and prepare it in a new directory. Never rewrite an accepted comparison.
+
 Previously imported frames are immutable evidence. If an older intake lost colors, import the original GIF into a new folder and compare both results; a conflicting existing intake returns `OUTPUT_CONFLICT` instead of replacing it.
 
 Preparation uses existing alpha or the same edge-connected #6E6E6E matte recovery for both sources. It samples actual GIF poses on the native timeline without synthesizing or repeating a pose. It rejects insufficient distinct poses, unsupported backgrounds and suspected clipping. Visually check the matte and internal cutouts on both dark and light backgrounds. The gray key may be close to a real character color.

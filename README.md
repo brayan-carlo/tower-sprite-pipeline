@@ -8,6 +8,15 @@ Turn a character PNG into a timed sprite sheet, a game map into a looping GIF wi
 
 Paste a whole block into a Codex chat with the skill installed. For character prompts, attach a PNG of the character on its own. You can try the walks and hammer strike with the guardian from this repo. [Install the skill](docs/INSTALL.md#install-the-skill-in-codex) · [Guardian PNG](examples/quarry-guardian/source.png)
 
+### Plan or check prices before generating
+
+- “Walk and attack in eight directions. Plan only.” Expect 16 separate clips and the required views.
+- “Walk west for 6 frames at 80 ms then attack for 4 frames at 120 ms.” The plan lasts 960 ms.
+- “Walk left. Quote only.” Codex checks prices and any existing task balance without uploading an image or reserving funds.
+- “Walk left, no FAL.” All work stays local, including planning.
+
+For paid motion Codex first checks a distinctive feature, material texture and scale in the original PNG. If the evidence is unclear, the run pauses before spending.
+
 ### Walks and attacks
 
 **Left and right profile walks**

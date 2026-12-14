@@ -100,6 +100,33 @@ class RequestPolicyTests(unittest.TestCase):
             self.assertEqual(workflow.generate(dict(request_text=text),transport=self.rates)['state'],'LOCAL_ONLY')
         self.assertFalse(self.calls)
 
+    def test_current_request_controls_explicit_resume_before_recovery(self):
+        for text,expected in [('sin FAL','LOCAL_ONLY'), ('no generes todavía','GENERATION_SUPPRESSED'),
+                              ('walk left, plan only','GENERATION_SUPPRESSED'),
+                              ('solo planificá la caminata','GENERATION_SUPPRESSED')]:
+            with self.subTest(request=text):
+                result = workflow.resume('missing.json', request_text=text, transport=self.rates)
+                self.assertEqual(result['state'],expected)
+                direct = workflow.generate(self.options | dict(request_text=text),transport=self.rates)
+                self.assertEqual(direct['state'],expected)
+        self.assertFalse(self.calls)
+        self.host.scene.update(kling_rates=RATES,cleanup_price='0.01',pending=True)
+        saved=workflow.generate(self.options, transport=self.host.transport)
+        path=Path(saved['run_manifest'])
+        before=(path.read_bytes(),self.host.state())
+        with patch.object(workflow,'_transport',self.rates), contextlib.redirect_stdout(io.StringIO()) as out:
+            status=workflow.main(['resume','--run-manifest',str(path),'--request','just get a quote'])
+        self.assertEqual(status,0)
+        self.assertEqual(json.loads(out.getvalue())['model'],K4)
+        self.assertEqual(self.calls,[('video-rates',None)])
+        self.assertEqual(before,(path.read_bytes(),self.host.state()))
+        self.assertEqual(len(self.host.posts()),1)
+
+    def test_unknown_multi_view_quote_does_not_report_one_clip(self):
+        result=workflow.quote({'request_text':'run in eight directions'},transport=self.rates)
+        self.assertEqual(result['state'],'NEEDS_INPUT')
+        self.assertFalse(self.calls)
+
     def test_known_id_and_legacy_inputs_are_not_reopened_on_restricted_text(self):
         fake = dict(run_manifest='absent',state='PENDING')
         with patch.object(workflow,'_reopen_before_profile_upgrade',return_value=fake) as reopen:
