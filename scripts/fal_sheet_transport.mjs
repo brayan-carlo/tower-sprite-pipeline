@@ -1590,6 +1590,22 @@ async function fetchAccountPrice(model, fetchImpl, key, requireFlat = KLING_MODE
   return {url, bytes:apiBody.bytes, selected:accountPrice(apiBody.bytes, model, requireFlat)};
 }
 
+const READ_ONLY_RATES = new Set(["video-rates", "sheet-rates", "h3-rates"]);
+
+async function readOnlyRates(command, fetchImpl, key, now) {
+  if (command === "video-rates") return videoRates(fetchImpl, key);
+  const model = command === "sheet-rates" ? NANO : H3;
+  const { selected } = await fetchAccountPrice(model, fetchImpl, key);
+  const retrievedAt = now();
+
+  if (!Number.isFinite(retrievedAt)) throw failure("CLOCK_INVALID");
+  const price = await fetchPublicPrice(model, selected, retrievedAt, fetchImpl);
+  const cleanup = await fetchAccountPrice(CLEANUP, fetchImpl, key, true);
+  const rates = { [model]: price.effectiveDecimal, [CLEANUP]: cleanup.selected.unitPriceDecimal };
+
+  return output({ state: "PRICED", rates, retry_safe: true });
+}
+
 async function videoRates(fetchImpl, key) {
   const models = [CLEANUP, ...KLING_MODELS];
   const results = await Promise.allSettled(models.map(model => fetchAccountPrice(model, fetchImpl, key, true)));
@@ -2643,11 +2659,13 @@ async function execute(context, fetchImpl, key, now, taskBridge) {
 
 export async function runCommand(command, jobDir, { fetchImpl = fetch, now = () => Date.now(), key = process.env.FAL_KEY, taskBridge = fixedTaskBridge } = {}) {
   try {
-    if (!["video-rates", "pricing", "pricing-plan", "execute"].includes(command)) throw failure("INVALID_COMMAND");
+    if (!READ_ONLY_RATES.has(command) && !["pricing", "pricing-plan", "execute"].includes(command)) throw failure("INVALID_COMMAND");
     if (typeof fetchImpl !== "function" || typeof now !== "function" || typeof taskBridge !== "function") throw failure("INVALID_ARGUMENTS");
-    if (command === "video-rates") {
+
+    if (READ_ONLY_RATES.has(command)) {
       if (jobDir !== undefined) throw failure("INVALID_ARGUMENTS");
-      return await videoRates(fetchImpl, key);
+
+      return await readOnlyRates(command, fetchImpl, key, now);
     }
     const context = command === "pricing-plan" ? loadCleanupPlan(jobDir) : loadContext(jobDir);
     return command !== "execute" ? await pricing(context, fetchImpl, key, now) : await execute(context, fetchImpl, key, now, taskBridge);
@@ -2676,7 +2694,7 @@ function userEnvironmentKey() {
 }
 
 async function main(argv) {
-  const valid = argv[0] === "video-rates" ? argv.length === 1 : argv.length === 3
+  const valid = READ_ONLY_RATES.has(argv[0]) ? argv.length === 1 : argv.length === 3
     && ["pricing", "pricing-plan", "execute"].includes(argv[0]) && argv[1] === "--job-dir" && typeof argv[2] === "string" && argv[2] !== "";
   if (!valid) {
     process.stdout.write(`${JSON.stringify(output({ state: "BLOCKED", block_reason: "INVALID_ARGUMENTS" }))}\n`);

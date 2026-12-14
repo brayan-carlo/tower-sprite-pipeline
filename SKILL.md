@@ -11,6 +11,12 @@ Create original game maps in the requested styles, animate an existing map or ga
 
 Always preserve the visual style of the user's original PNG through guides, animation, retouching and export. At native size, identify a distinctive character feature and a material sample. Carry their contour, palette, local contrast and mark size into each new view. A reviewed clip shows how those features move. The original defines how they are drawn, including sharp pixel clusters or soft transitions when present. Record the observations in `subject.appearance` on supported new profiles and in the guide brief.
 
+Before opening, resuming or revising a paid run, apply the latest user request. “Sin FAL” or “no FAL” keeps everything local, including prices. For “solo cotizá” or “quote only”, use `generic_sprite_workflow.py quote` with the request and existing task if any. Only price GETs are allowed. Report `QUOTE_PENDING` if pricing cannot be verified. For “sin gastar” or “do not generate”, plan locally. Earlier authorization cannot override these instructions.
+
+For every new paid motion profile, inspect the PNG yourself. Record the distinctive feature in `subject.appearance.features`, the material or texture sample in `subject.appearance.surface`, and describe outline, palette, local contrast and detail size across those two observations. Include the two visible scale anchors. Pass `--require-appearance` with the subject file. If either observation cannot be verified, stop with `NEEDS_SOURCE_REVIEW` before spending. Review key poses at native size against the original and keep accepted clips as movement controls. For appearance fixes preserve the approved motion and compare pixels outside the edited area.
+
+Use `plan` first for eight views or multiple actions. Keep each view and action independent. Default to eight frames at 150 ms for attacks and 100 ms for walks, runs and turns. Preserve explicit timing for each action and any approved clip.
+
 ## Route
 
 The [reviewed examples](examples/README.md) include two walk sources, two frontal attacks, game-size previews and the actual exported GIFs and sheets. For command-line planning, pass a requested non-default frame count and duration as numeric `--frames` and `--frame-ms` arguments.

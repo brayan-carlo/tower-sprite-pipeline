@@ -6,11 +6,33 @@ import unicodedata
 _SIDES = ("left", "right")
 _AXIAL = ("front", "back")
 _QUARTERS = {f"{depth}_{side}" for depth in _AXIAL for side in _SIDES}
+ALL_VIEWS = (*_AXIAL, *_SIDES, *(f"{depth}_{side}" for depth in _AXIAL for side in _SIDES))
+_ALL_VIEWS = re.compile(r"\b(?:ocho|eight|8)[\s-]+(?:direcciones|vistas|directions?|views?)\b")
+# Map north is away from the camera. Spanish 'este' can also introduce a noun.
+_COMPASS = re.compile(
+    r"\b(?:north\s*(?:west|east)|south\s*(?:west|east)|nor\s*(?:oeste|este)|"
+    r"sur\s*(?:oeste|este)|north|south|west|east|oeste|norte|sur)\b|"
+    r"\b(?:hacia\s+(?:el\s+)?|al\s+|el\s+|direccion\s+)este\b")
+_COMPASS_VIEW = {
+    "west": "left", "oeste": "left", "east": "right", "este": "right",
+    "north": "back view", "norte": "back view", "south": "front", "sur": "front",
+    "northwest": "back left", "noroeste": "back left",
+    "northeast": "back right", "noreste": "back right",
+    "southwest": "front left", "suroeste": "front left",
+    "southeast": "front right", "sureste": "front right",
+}
+
+
+def _compass_word(match):
+    value = "".join(match[0].split())
+    return _COMPASS_VIEW.get(value, "right")  # qualified 'este'
+
 _VIEWS = _QUARTERS.union(_AXIAL, _SIDES)
 _EXACT = {
     "frente": "front", "frontal": "front", "espalda": "back", "espaldas": "back",
     "atras": "back", "detras": "back", "rear": "back", "trasera": "back",
     "posterior": "back", "oeste": "left", "west": "left", "este": "right", "east": "right",
+    "norte": "back", "north": "back", "sur": "front", "south": "front",
 }
 _QUARTER = re.compile(r"\b(?:3\s*/\s*4|3\s+4|tres\s+cuartos?|three\s+quarters?|quarters?)\b")
 _PROFILE = re.compile(r"\b(?:perfil|profile|lateral|de\s+(?:lado|costado)|side\s+(?:view|on|profile|facing))\b|^side$")
@@ -90,6 +112,7 @@ def normalize_view(text, source_orientation=None):
         return _EXACT[text]
     backstep = _BACKSTEP.search(text)
     text = _NOT_VIEW.sub(" ", text.replace("_", " ").replace("-", " "))
+    text = _COMPASS.sub(_compass_word, text)
     if _CHOICE.search(text):
         raise ValueError("Indica una única vista para este clip.")
     found_sides = {"left" if x.startswith(("izq", "left")) else "right" for x in _SIDE.findall(text)}
@@ -184,13 +207,30 @@ def _explicit_view(text, guide):
         return normalize_view(text, guide)
 
 
-def parse_request(text, source_orientation=None):
+def parse_request(text, source_orientation=None, *, allow_unoriented=False):
     """Return one target per ordered action. A later stage inherits the outgoing view."""
     if not isinstance(text, str) or not text.strip():
         raise ValueError("Indica la acción solicitada.")
     current = normalize_view(source_orientation)
     stages = []
-    for clause in _clauses(text.strip()):
+    clauses = _clauses(text.strip())
+    if _ALL_VIEWS.search(_fold(text)):
+        actions = []
+        for clause in clauses:
+            action = _action(clause)
+            if action not in ("walk", "attack") or any(a['action'] == action for a in actions):
+                raise ValueError("Indica una caminata, un ataque o ambos para las ocho vistas.")
+            wording = re.sub(r"\b(?:(?:en|in|from|for)\s+)?(?:(?:las|all|the)\s+)*"
+                             r"(?:ocho|eight|8)[\s-]+(?:direcciones|vistas|directions?|views?)\b",
+                             "", clause, flags=re.I).strip(" ,.")
+            if normalize_view(wording) is not None:
+                raise ValueError("Aclara si deseas una vista concreta o las ocho.")
+            stage = dict(action=action)
+            if len(wording.split()) > 1:
+                stage["requested_action"] = wording
+            actions.append(stage)
+        return [dict(stage, orientation=angle) for angle in ALL_VIEWS for stage in actions]
+    for clause in clauses:
         action = _action(clause)
         if action == "walk_turn":
             start, end = _turn_views(clause, current)
@@ -202,7 +242,7 @@ def parse_request(text, source_orientation=None):
             if action not in ("walk", "run", "attack"):
                 raise ValueError(f"Indica una caminata, carrera lateral, giro o ataque único para «{clause}».")
             current = normalize_view(clause, current)
-            if current is None:
+            if current is None and not allow_unoriented:
                 raise ValueError("Indica hacia dónde mira el personaje o utiliza una guía con vista identificada.")
             if action == "run" and current not in _SIDES:
                 raise ValueError("El perfil de carrera admite una vista lateral izquierda o derecha.")

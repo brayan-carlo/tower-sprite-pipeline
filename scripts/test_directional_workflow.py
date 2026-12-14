@@ -83,14 +83,14 @@ class DirectionalWorkflowTests(unittest.TestCase):
         self.assertEqual((clip["action"], clip["orientation"]), ("attack", "front"))
         self.assertEqual((clip["frames"], clip["frame_ms"]), (8, 100))
 
-    def test_text_timing_uses_existing_limits_and_leaves_chains_alone(self):
+    def test_text_timing_uses_existing_limits_and_only_applies_to_its_clause(self):
         for timing in ("17 frames at 80 ms", "6 frames at 81 ms", "6 frames at 1010 ms"):
             with self.subTest(timing=timing):
                 plan = workflow.plan_request("walk right, " + timing)
                 self.assertEqual(plan.get("block_reason"), "INPUT_INVALID")
         sequence = workflow.plan_request("walk right, 6 frames at 80 ms and then attack")
         self.assertEqual([(c["frames"], c["frame_ms"]) for c in sequence["clips"]],
-                         [(8, 100), (8, 150)])
+                         [(6, 80), (8, 150)])
 
     def test_lateral_run_request_preserves_wording_loop_and_normal_generation_profile(self):
         wording = "correr de manera salvaje hacia la derecha"

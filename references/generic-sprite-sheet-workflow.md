@@ -13,7 +13,20 @@ Resolve the request from the current conversation in this shape:
 3. Ask one compact question containing only the missing action and/or orientation. Do not ask for fields that have defaults.
 4. Once source, action and orientation are known, explain the effective defaults briefly and proceed under the existing task authorization. Resolve the shared ledger using [task-budget-and-corrections.md](task-budget-and-corrections.md); this is agent bookkeeping. If no verified v3 manifest exists, the first facade command is `generate` with that actual task context.
 
-Defaults are 8 frames, 100 ms per frame, the source image dimensions as each frame's canvas, pixel-art handling and a horizontal sprite-sheet delivery. Walk, run, idle and fly loop by default. Other actions play once. A new task has US$2 in total unless another cap was authorized. The usual generation limit is two attempts, subject to the remaining balance.
+Defaults are 8 frames at 150 ms per frame for a new attack and 100 ms for a walk, run or turn, the source image dimensions as each frame's canvas, pixel-art handling and a horizontal sprite-sheet delivery. Walk, run, idle and fly loop by default. Other actions play once. A new task has US$2 in total unless another cap was authorized. The usual generation limit is two attempts, subject to the remaining balance.
+
+### Check the current request before spending
+
+A local-only instruction such as “sin FAL” prevents all provider traffic. “No generes” or “without spending” permits local planning. For “solo cotizá” or “just get a quote”, use `quote` or Python `quote(options)`. It needs no image. Include an existing task to report the remaining estimate. A quote uses pricing GETs only. It never uploads, reserves funds, opens a job or authorizes a subsequent action. `QUOTED` reports the estimated primary cost, possible cleanup and total in USD. `fits_budget` uses the smaller applicable budget. `QUOTE_PENDING` means the price is unverified.
+
+```powershell
+& $pythonExe -B scripts/generic_sprite_workflow.py quote --request "Caminá hacia el oeste, solo cotizá" --task-manifest $taskManifest
+& $pythonExe -B scripts/generic_sprite_workflow.py quote --request "Walk west, quote only"
+& $pythonExe -B scripts/generic_sprite_workflow.py plan --request "Camina en 6 cuadros de 80 ms y ataca en 4 cuadros de 120 ms" --source-orientation right
+& $pythonExe -B scripts/generic_sprite_workflow.py plan --request "Walk and attack in eight directions"
+```
+
+The first sequence lasts 960 ms. The last command plans 16 independent clips. Generate each authorized clip separately after checking the view guides. Explicit frame count and frame delay options take priority over prose. Reuse existing manifests with their original timing.
 
 The normal supported ranges are 2–16 frames, 20–1000 ms in 10 ms increments, 16–4096 pixels per canvas dimension, and at most 64 million output pixels. The facade takes the effective cap from the shared ledger. Apply an explicitly requested lower run limit with `--max-cost-usd`. An existing run retains its sealed local limit. If the full reservation exceeds the available amount, retain the reported refusal and earlier exposure. A higher total for an existing task requires explicit authorization for that task and amount. [Increasing the same task's budget](task-budget-and-corrections.md#increasing-the-same-tasks-budget)
 
@@ -33,7 +46,11 @@ Use the source observations appropriate to the subject's anatomy. For a moth fly
 {
   "anatomy": "other",
   "description": "Four marked wings join the thorax behind two pale antennae. The lower eyespot remains visible as the near forewing rises.",
-  "scale_anchors": ["width of the head between the eyes", "distance between the forewing roots"]
+  "scale_anchors": ["width of the head between the eyes", "distance between the forewing roots"],
+  "appearance": {
+    "features": "A dark angular rim encloses the near wing's pale eyespot.",
+    "surface": "Blue-gray scales form low-contrast two-pixel clusters with cream highlights."
+  }
 }
 ```
 
@@ -58,13 +75,15 @@ request ID to continue through GET, with no new POST.
 Use Python with `-B` and set `PYTHONDONTWRITEBYTECODE=1`. Run the examples from the skill root. Set the variables from the source, the managed task and the manifest returned by the command.
 
 ```powershell
-& $pythonExe -B scripts/generic_sprite_workflow.py generate --source $sourcePath --action fly --orientation left --subject-file $subjectFile --task-manifest $taskManifest --target-id $targetId
+& $pythonExe -B scripts/generic_sprite_workflow.py generate --source $sourcePath --action fly --orientation left --require-appearance --subject-file $subjectFile --task-manifest $taskManifest --target-id $targetId
 & $pythonExe -B scripts/generic_sprite_workflow.py resume --run-manifest $runManifest --poll-seconds 45
 & $pythonExe -B scripts/generic_sprite_workflow.py inspect --run-manifest $runManifest
 & $pythonExe -B scripts/generic_sprite_workflow.py revise --run-manifest $runManifest --feedback 'La pierna cercana debe avanzar en el contacto opuesto.' --correction-file $correctionFile --poll-seconds 45
 ```
 
-The public commands are `generate`, `resume`, `inspect`, `revise`, `select-frames`, `review-raw`, `review` and `export`. `inspect` is read-only. New public generation requires `--task-manifest`. Supply `--target-id` when the task contains multiple compatible targets. Use the command's `--help` for timing, canvas, strategy, budget and cycle overrides. See [lateral action review](lateral-action-review.md) for `--subject-file` and phase selection. Managed revision uses the structured correction in the shared-budget reference. Legacy feedback-only revisions retain their original contract.
+The public commands are `plan`, `quote`, `generate`, `resume`, `inspect`, `revise`, `select-frames`, `review-raw`, `review` and `export`. `inspect` is read-only. New public generation requires `--task-manifest`. Supply `--target-id` when the task contains multiple compatible targets. Use the command's `--help` for timing, canvas, strategy, budget and cycle overrides. See [lateral action review](lateral-action-review.md) for `--subject-file` and phase selection. Managed revision uses the structured correction in the shared-budget reference. Legacy feedback-only revisions retain their original contract.
+
+The skill always passes `--require-appearance` for new paid motion profiles. Inspect the PNG at native size before supplying these observations. If you cannot verify them, stop at `NEEDS_SOURCE_REVIEW`. Older CLI and Python clients may omit the switch and receive `SOURCE_APPEARANCE_MISSING` for an incomplete profile. Existing approvals remain unchanged.
 
 The facade obtains `FAL_KEY` from the current Process environment, then from the Windows User environment. For a new target with its source observations ready, call `generate` using the shared task. If the key is missing during model selection, price discovery returns `KEY_SETUP_REQUIRED` with `FAL_KEY_MISSING` before a run is sealed. A run already sealed for a specific model can return the same state with a real `run_manifest`.
 

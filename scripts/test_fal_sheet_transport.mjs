@@ -646,6 +646,48 @@ const H3_PUBLIC = `https://fal.ai/models/${H3}`;
 function h3Html(base="0.0125", high="0.02", extra="") {
   return `<html><head><link rel="canonical" href="${H3_PUBLIC}"></head><body><p>Video costs $${base} per second at 480p, $${high} per second at 768p.</p>${extra}</body></html>`;
 }
+
+test("read-only sheet and H3 quotes never require a job, upload, or call the bridge", async () => {
+  for (const [command, model, html, price] of [
+    ["sheet-rates", NANO, publicHtml(), "0.12"], ["h3-rates", H3, h3Html(), "0.02"],
+  ]) {
+    const calls = [];
+
+    const deps = {
+      key: "offline-key",
+      taskBridge: () => assert.fail("No task mutation while quoting"),
+      fetchImpl: async (url, init) => {
+        assert.equal(init.method, "GET");
+        assert.equal(init.redirect, "error");
+        assert.equal(init.body, undefined);
+        const endpoint = new URL(url).searchParams.get("endpoint_id");
+        calls.push(endpoint);
+
+        if (endpoint === null) {
+          assert.equal(init.headers?.Authorization, undefined);
+
+          return new Response(html);
+        }
+
+        assert.ok([model, CLEANUP].includes(endpoint));
+        const unit_price = endpoint === CLEANUP ? "0.01" : model === NANO ? "0.08" : "0.0125";
+
+        return jsonResponse(apiPricing(endpoint, {unit_price}));
+      },
+    };
+
+    const result = await runCommand(command, undefined, deps);
+    assert.equal(result.state, "PRICED", JSON.stringify(result));
+    assert.deepEqual(result.rates, {[model]: price, [CLEANUP]: "0.01"});
+    assert.equal(calls.length, 3);
+    assert.equal((await runCommand(command, "unused", deps)).state, "BLOCKED");
+    assert.equal(calls.length, 3);
+    const invalid = await runCommand(command, undefined, {...deps, fetchImpl: async () => new Response("", {status:503})});
+    assert.equal(invalid.state, "BLOCKED");
+    assert.equal(invalid.rates, undefined);
+  }
+});
+
 async function h3Fixture(end=true, cap=.5) {
   const c=await fixture(NANO,{maxCost:cap}); c.config.model=H3;
   c.config.input={prompt:"Walk left, alternate opposite leg contacts",duration:5,resolution:"768P",prompt_expansion_mode:"balanced",enable_safety_checker:true,sync_mode:false,end_image_same_as_start:end};

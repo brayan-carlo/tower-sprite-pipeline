@@ -74,6 +74,9 @@ def _result(state='BLOCKED', path=None, manifest=None, reason=None, retry=False,
     action='export_reviewed_artifacts' if allowed else 'inspect_artifacts_and_record_visual_review' if state==READY else 'correct_rejected_artifacts_within_authorization' if state==VISUAL_REJECTED else 'provide_missing_fields' if state=='NEEDS_INPUT' else 'resume' if retry else 'inspect_diagnosis'
     if state==READY and m.get('request',{}).get('alignment_policy') and not m.get('derivation'):
         action='annotate_homologous_body_point_and_align_body_x_before_visual_pass'
+    profile = m.get('request',{}).get('motion_profile')
+    if isinstance(profile, dict) and not _has_appearance(profile.get('subject')):
+        extra['warnings'] = ['SOURCE_APPEARANCE_MISSING']
     if state == 'NEEDS_SOURCE_REVIEW':
         action = 'inspect_source_and_supply_subject_observations'
     elif state in {motion_review.REQUIRED, motion_review.APPROVED, motion_review.REJECTED, sheet_review.UNCERTAIN}:
@@ -131,27 +134,32 @@ def _bool(value,default):
     if value is False or value=='false':return False
     raise WorkflowError('INPUT_INVALID')
 
+_TIMING = re.compile(r"(?<![\w.,+-])([+-]?[0-9]+)\s+(?:frames?\s+(?:at|de)|cuadros?\s+de)\s+"
+                     r"([+-]?[0-9]+)\s*ms\b", re.IGNORECASE)
+
+
+def _default_delay(action):
+    return 150 if action == 'attack' else 100
+
+
 def plan_request(text, source_orientation=None, *, frames=None, frame_ms=None):
+    # A complete timing sequence is useful even before the source view is known.
+    timed_chain = isinstance(text, str) and len(_TIMING.findall(text)) > 1
     try:
-        clips = views.parse_request(text, source_orientation)
+        clips = views.parse_request(text, source_orientation, allow_unoriented=timed_chain)
     except ValueError as err:
         return {'state':'NEEDS_INPUT', 'detail':str(err), 'clips':[]}
-    if len(clips) == 1:
-        timing = re.search(r"(?<![\w.,+-])([+-]?[0-9]+)\s+(?:frames?\s+(?:at|de)|cuadros?\s+de)\s+"
-                           r"([+-]?[0-9]+)\s*ms\b", text, re.IGNORECASE)
-        if timing:
-            try:
-                if frames is None:
-                    frames = int(timing[1])
-                if frame_ms is None:
-                    frame_ms = int(timing[2])
-            except ValueError:
-                return {'state':'BLOCKED', 'block_reason':'INPUT_INVALID', 'clips':[]}
     needed = []
     for clip in clips:
         turn = clip['action'] == 'walk_turn'
-        count = 8 if frames is None else frames
-        ms = frame_ms if frame_ms is not None else 150 if clip['action'] == 'attack' else 100
+        timing = _TIMING.findall(clip.get('requested_action', ''))
+        if len(timing) > 1:
+            return {'state':'NEEDS_INPUT', 'detail':'Indica una cadencia por acción.', 'clips':[]}
+        try:
+            count = frames if frames is not None else int(timing[0][0]) if timing else 8
+            ms = frame_ms if frame_ms is not None else int(timing[0][1]) if timing else _default_delay(clip['action'])
+        except ValueError:
+            return {'state':'BLOCKED', 'block_reason':'INPUT_INVALID', 'clips':[]}
         if (type(count) is not int or not (3 if turn else 2) <= count <= 16
                 or type(ms) is not int or not 20 <= ms <= 1000 or ms % 10):
             return {'state':'BLOCKED', 'block_reason':'INPUT_INVALID', 'clips':[]}
@@ -159,12 +167,140 @@ def plan_request(text, source_orientation=None, *, frames=None, frame_ms=None):
         for angle in (clip.get('start_orientation'), clip['orientation']):
             if angle and angle not in needed:
                 needed.append(angle)
+    if any(not clip['orientation'] for clip in clips):
+        return dict(state='NEEDS_INPUT', detail='Indica la vista de origen.', clips=clips,
+                    duration_ms=sum(c['frames']*c['frame_ms'] for c in clips), compose_preview=False)
     discontinuities = [i for i in range(1,len(clips)) if
                        clips[i-1]['orientation'] != clips[i].get('start_orientation',clips[i]['orientation'])]
     result = {'state':'CLIPS_PLANNED','clips':clips,'guide_views':needed,'compose_preview':len(clips)>1 and not discontinuities}
     if discontinuities:
         result['discontinuous_joins'] = discontinuities
     return result
+
+
+_LOCAL = re.compile(
+    r"\b(?:sin (?:usar |utilizar |recurrir a |conectar(?:se)? a )?fal|no[- ](?:uses? |usar |utilices? |utilizar )?fal|"
+    r"without (?:using )?fal|(?:do not|don't|dont|never) use fal|offline|local[- ]only|solo local)\b")
+_QUOTE = re.compile(
+    r"\b(?:cotiza(?:r|me|cion)?|presupuesta(?:r|me)?|(?:solo|solamente) (?:el )?(?:precio|presupuesto|costo)|"
+    r"quote|pricing|price (?:only|first)|(?:only|just) (?:the )?(?:price|cost|estimate)|estimate (?:only|first))\b")
+_NO_SPEND = re.compile(
+    r"\b(?:no (?:generes?|generar|gastes?|gastar|envies|subas|ejecutes|reanudes)|sin (?:gastar|generar|costo|gastos)|"
+    r"(?:do not|don't|dont|never) (?:generate|spend|submit|upload|run|resume)|"
+    r"without (?:spending|generating|uploading)|no (?:generation|spending|charges?|uploads?))\b")
+
+
+def _intent(options):
+    text = ' '.join(value for key in ('request_text', 'description', 'action')
+                    if isinstance(value := options.get(key), str))
+    text = ' '.join(_normal(text).replace('’', "'").split())
+    if options.get('local_only') or _LOCAL.search(text):
+        return 'LOCAL_ONLY'
+    if _QUOTE.search(text):
+        return 'QUOTE'
+    if _NO_SPEND.search(text):
+        return 'GENERATION_SUPPRESSED'
+    return None
+
+
+def _quote_route(options, clip):
+    action = clip.get('action')
+    orientation = clip.get('orientation')
+    strategy = options.get('strategy') or ('auto' if action == 'view_guide' else 'continuity')
+    pinned = options.get('video_model')
+    if pinned:
+        if strategy == 'sheet' or action == 'view_guide':
+            raise WorkflowError('VIDEO_MODEL_REQUIRES_VIDEO')
+        return video_models.model_id(pinned)
+    if strategy == 'continuity':
+        return None  # Ranked after reading the prices and the available balance.
+    if strategy == 'sheet' and action == 'walk_turn':
+        raise WorkflowError('TURN_REQUIRES_VIDEO')
+    if strategy == 'auto' and action in ('attack', 'walk') and not orientation:
+        raise WorkflowError('ORIENTATION_INVALID')
+    if strategy not in ('sheet', 'auto', 'video'):
+        raise WorkflowError('INPUT_INVALID')
+    guided = action == 'walk_turn' or (action in ('walk','attack') and strategy != 'sheet'
+                                      and views.is_depth_view(orientation))
+    return H3 if _video_route(strategy, action, orientation, guided) else NANO
+
+
+def _video_route(strategy, action, orientation, guided):
+    return (guided or strategy in ('video', 'continuity') or
+            strategy == 'auto' and action == 'walk' and orientation in ('left','right'))
+
+
+def quote(options, *, transport=None):
+    """Price independent requests using GET only. Never create a task, job or reservation."""
+    if _intent(options) == 'LOCAL_ONLY':
+        return _result('LOCAL_ONLY', next_action='plan_locally')
+    task = None
+    try:
+        if options.get('task_manifest'):
+            task = task_ledger.inspect_task(options['task_manifest'])
+        balance = Decimal(task['available_estimate_usd'] if task else task_ledger.DEFAULT_TASK_CAP_USD)
+        if options.get('max_cost_usd') is not None:
+            cap = Decimal(task_ledger._money(str(options['max_cost_usd'])))
+            balance = min(cap, balance) if task else cap
+        clips = []
+        if options.get('request_text'):
+            plan = plan_request(options['request_text'], options.get('source_orientation'),
+                                frames=options.get('frames'), frame_ms=options.get('frame_ms'))
+            if plan['state'] == 'BLOCKED':
+                return plan
+            clips = plan['clips']
+        if not clips:
+            action = options.get('action')
+            view = options.get('orientation')
+            clips = [dict(action=action_profiles.resolve_action(action) if action else None,
+                          orientation=views.normalize_view(view) if view else None)]
+        prices = {}
+        items = []
+        primary = cleanup = Decimal(0)
+        with localcontext() as ctx:
+            ctx.prec = 512
+            for clip in clips:
+                model = _quote_route(options, clip)
+                command = {NANO:'sheet-rates', H3:'h3-rates'}.get(model, 'video-rates')
+                if command not in prices:
+                    response = (transport or _transport)(command, None)
+                    if not isinstance(response, dict) or response.get('state') != 'PRICED':
+                        raise WorkflowError('PRICE_NOT_VERIFIABLE')
+                    prices[command] = response['rates']
+                rates = prices[command]
+                if not isinstance(rates, dict):
+                    raise WorkflowError('PRICE_NOT_VERIFIABLE')
+                if model is None:
+                    try:
+                        model = video_models.ranked_model(rates, balance / len(clips))
+                    except WorkflowError as err:
+                        if err.code != 'TASK_BUDGET_EXCEEDED':
+                            raise
+                        model = min((name for name in video_models.PREFERENCE if name in rates),
+                                    key=lambda name: Decimal(task_ledger._money(rates[name], True)))
+                cost = Decimal(task_ledger._money(rates[model], True)) * (1 if model == NANO else 6)
+                removal = Decimal(task_ledger._money(rates[CLEANUP], True))
+                primary += cost
+                cleanup += removal
+                items.append(dict(**clip, model=model, primary_estimate_usd=task_ledger._format_money(cost),
+                                  cleanup_estimate_usd=task_ledger._format_money(removal)))
+            total = primary + cleanup
+        return _result('QUOTED', task_snapshot=task, next_action='await_generation_request', clips=items,
+                       model=items[0]['model'] if len({i['model'] for i in items}) == 1 else 'mixed',
+                       primary_estimate_usd=task_ledger._format_money(primary),
+                       cleanup_estimate_usd=task_ledger._format_money(cleanup), cleanup_model=CLEANUP,
+                       total_estimate_usd=task_ledger._format_money(total), fits_budget=total <= balance,
+                       budget_limit_usd=task_ledger._format_money(balance))
+    except (WorkflowError, OSError, KeyError, ValueError, TypeError, ArithmeticError) as err:
+        return _result('QUOTE_PENDING', reason=getattr(err, 'code', 'PRICE_NOT_VERIFIABLE'),
+                       next_action='verify_pricing', task_snapshot=task)
+
+
+def _has_appearance(subject):
+    cues = subject.get('appearance') if isinstance(subject, dict) else None
+    return (isinstance(cues, dict) and set(cues) == {'features','surface'}
+            and all(isinstance(value, str) and len(value.strip()) <= 320
+                    and any(c.isalnum() for c in value) for value in cues.values()))
 
 
 def _options(options, *, background_layer=False):
@@ -231,7 +367,7 @@ def _options(options, *, background_layer=False):
     frames=options.get('frames')
     frames=(1 if guide_generation else 8) if frames is None else frames
     ms=options.get('frame_ms')
-    ms=(150 if depth_action and action=='attack' else 100) if ms is None else ms
+    ms=_default_delay(action) if ms is None else ms
     attempts=options.get('max_generation_attempts',2);cap=options.get('max_cost_usd')
     if cap is None:cap=float(task_ledger.DEFAULT_TASK_CAP_USD)
     if any(not isinstance(v,int) or isinstance(v,bool) for v in (frames,ms,attempts)) or not (frames==1 if guide_generation else (3 if turn else 2)<=frames<=16) or not 20<=ms<=1000 or ms%10 or not 1<=attempts<=3:raise WorkflowError('INPUT_INVALID')
@@ -247,7 +383,7 @@ def _options(options, *, background_layer=False):
         raise WorkflowError('VIEW_GUIDE_SCOPE_MISMATCH')
     if turn and loop:
         raise WorkflowError('TURN_CANNOT_LOOP')
-    route='video' if guided or continuous or selected_model or strategy=='video' or strategy=='auto' and action=='walk' and orientation in {'left','right'} else 'sheet'
+    route='video' if continuous or _video_route(strategy, action, orientation, guided) else 'sheet'
     start=options.get('cycle_start_seconds');duration=options.get('cycle_duration_seconds')
     if (start is None)!=(duration is None):raise WorkflowError('CYCLE_OPTIONS_INVALID')
     if start is not None and (route!='video' or any(not isinstance(v,(int,float)) or isinstance(v,bool) or not math.isfinite(v) for v in (start,duration)) or start<0 or duration<=0 or start+duration>30 or round(duration*24)<frames):raise WorkflowError('CYCLE_OPTIONS_INVALID')
@@ -279,6 +415,8 @@ def _options(options, *, background_layer=False):
         if subject is not None:
             raise WorkflowError('SOURCE_OBSERVATIONS_INVALID')
         subject = read_json(Path(options['subject_file']))
+    if options.get('require_appearance') and not guide_generation and not _has_appearance(subject):
+        return None, ['subject.appearance']
     generic_motion = (continuous and subject is not None and
                       (not action_profiles.supports_profile(action, orientation) or
                        isinstance(subject, dict) and subject.get('anatomy') not in ('biped','quadruped')))
@@ -348,7 +486,7 @@ def _transport(command, job_dir):
     if not isinstance(key,str) or not key.strip():return {'state':'KEY_SETUP_REQUIRED','block_reason':'FAL_KEY_MISSING','retry_safe':True}
     env=transport_environment();env['FAL_KEY']=key
     args = [_node_exe(), str(SKILL_ROOT/'scripts/fal_sheet_transport.mjs'), command]
-    if command != 'video-rates':
+    if command not in ('video-rates','sheet-rates','h3-rates'):
         args.extend(['--job-dir', str(job_dir)])
     try:r=subprocess.run(args,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,timeout=110,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     except subprocess.TimeoutExpired:raise WorkflowError('TRANSPORT_INTERRUPTED') from None
@@ -1953,7 +2091,10 @@ def _reopen_before_profile_upgrade(options):
         prior = stored.get('request', {})
         if stored.get('mode') != 'whole_sheet' or prior.get('continuity_policy') or prior.get('route') not in ('sheet','video'):
             continue
-        previous_options = options | dict(strategy=prior.get('strategy','auto'))
+        previous_options = options | dict(strategy=prior.get('strategy','auto'), require_appearance=False)
+        if (prior.get('action') == 'attack' and options.get('frame_ms') is None
+                and not _TIMING.search(options.get('request_text') or '')):
+            previous_options['frame_ms'] = prior['frame_ms']
         if options.get('max_cost_usd') is None:
             previous_options['max_cost_usd'] = stored['authorization']['max_cost_usd']
         prepared, missing = _options(previous_options)
@@ -1977,6 +2118,11 @@ def _reopen_before_profile_upgrade(options):
 
 
 def generate(options:dict,*,transport=None)->dict:
+    intent = _intent(options)
+    if intent == 'QUOTE':
+        return quote(options, transport=transport)
+    if intent:
+        return _result(intent, next_action='plan_locally')
     validated_task=None
     try:
         if options.get('request_text'):
@@ -1996,6 +2142,8 @@ def generate(options:dict,*,transport=None)->dict:
             else:
                 options['strategy'] = 'video' if options.get('video_model') else 'continuity'
         poll=_poll(options.get('poll_seconds',45));prepared,missing=_options(options)
+        if missing == ['subject.appearance']:
+            return _result('NEEDS_SOURCE_REVIEW', missing_fields=missing)
         if missing:return _result('NEEDS_INPUT',missing_fields=missing)
         if not options.get('task_manifest'):raise WorkflowError('TASK_CONTEXT_REQUIRED')
         task_path=str(Path(options['task_manifest']).expanduser().resolve());task=task_ledger.inspect_task(task_path)
@@ -2086,6 +2234,16 @@ def resume(manifest_path,*,transport=None,poll_seconds=45)->dict:
         return _result('RUNTIME_REQUIRED' if code=='RUNTIME_REQUIRED' else 'BLOCKED',path,m,code,code=='WORKFLOW_INTERRUPTED')
 
 def revise(manifest_path,feedback,*,transport=None,poll_seconds=45,correction=None):
+    intent = _intent({'request_text':feedback})
+    if intent == 'QUOTE':
+        try:
+            request = read_json(Path(manifest_path))['request']
+            return quote(dict(strategy=request['route'], video_model=request.get('video_model'),
+                              task_manifest=request.get('task_ref',{}).get('task_manifest')), transport=transport)
+        except (OSError, WorkflowError, ValueError, KeyError, TypeError):
+            return _result('QUOTE_PENDING', reason='PRICE_NOT_VERIFIABLE')
+    if intent:
+        return _result(intent, next_action='plan_locally')
     path=Path(manifest_path).expanduser().resolve();m=None
     try:
         if not isinstance(feedback,str) or not 1<=len(feedback.strip())<=2000:raise WorkflowError('FEEDBACK_REQUIRED')
@@ -2127,7 +2285,7 @@ def revise(manifest_path,feedback,*,transport=None,poll_seconds=45,correction=No
 
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__);commands=parser.add_subparsers(dest='command',required=True)
-    gen=commands.add_parser('generate')
+    gen=argparse.ArgumentParser(add_help=False)
     gen.add_argument('--source');gen.add_argument('--action');gen.add_argument('--orientation')
     gen.add_argument('--frames',type=int);gen.add_argument('--frame-ms',type=int);gen.add_argument('--canvas',default='source')
     gen.add_argument('--loop',choices=['auto','true','false'],default='auto')
@@ -2141,9 +2299,13 @@ def main(argv=None):
     gen.add_argument('--poll-seconds',type=float,default=45)
     gen.add_argument('--subject-file',help='Observed anatomy or layer, attachments and scale landmarks from the source PNG.')
     gen.add_argument('--task-manifest');gen.add_argument('--target-id')
+    gen.add_argument('--local-only', action='store_true', help='Do not connect to FAL, even for prices.')
+    gen.add_argument('--require-appearance', action='store_true', help='Require verified features and surface from the PNG.')
     gen.add_argument('--request',dest='request_text');gen.add_argument('--source-orientation')
     gen.add_argument('--start-orientation');gen.add_argument('--guide-library')
     gen.add_argument('--start-guide');gen.add_argument('--end-guide');gen.add_argument('--support')
+    commands.add_parser('generate', parents=[gen])
+    commands.add_parser('quote', parents=[gen], help='Read prices without uploading images or reserving a budget.')
     planner=commands.add_parser('plan');planner.add_argument('--request', required=True)
     planner.add_argument('--source-orientation');planner.add_argument('--frames',type=int);planner.add_argument('--frame-ms',type=int)
     for name in ['resume','inspect','revise']:
@@ -2160,6 +2322,7 @@ def main(argv=None):
     export_parser=commands.add_parser('export');export_parser.add_argument('--run-manifest',required=True);export_parser.add_argument('--output-dir',required=True)
     options=vars(parser.parse_args(argv));command=options.pop('command')
     if command=='generate':result=generate(options)
+    elif command=='quote':result=quote(options)
     elif command=='plan':result=plan_request(options['request'], options['source_orientation'], frames=options['frames'], frame_ms=options['frame_ms'])
     elif command=='inspect':result=inspect(options['run_manifest'])
     elif command=='resume':result=resume(options['run_manifest'],poll_seconds=options['poll_seconds'])
@@ -2168,5 +2331,5 @@ def main(argv=None):
     elif command=='select-frames':result=select_frames(options['run_manifest'],options['indices'],stride_contacts=options['stride_contacts'])
     elif command=='export':result=export_artifacts(options['run_manifest'],options['output_dir'])
     else:result=revise(options['run_manifest'],options['feedback'],poll_seconds=options['poll_seconds'],correction=read_json(options['correction_file']) if options.get('correction_file') else None)
-    print(json.dumps(result,ensure_ascii=False));return 0 if result['state'] in {READY,DELIVERABLE,'PENDING','NEEDS_INPUT','NEEDS_SOURCE_REVIEW','NEEDS_VIEW_GUIDES','CLIPS_PLANNED','GUIDE_IMAGE_READY',motion_review.REQUIRED,motion_review.APPROVED,sheet_review.UNCERTAIN} else 2
+    print(json.dumps(result,ensure_ascii=False));return 0 if result['state'] in {READY,DELIVERABLE,'QUOTED','LOCAL_ONLY','GENERATION_SUPPRESSED','PENDING','NEEDS_INPUT','NEEDS_SOURCE_REVIEW','NEEDS_VIEW_GUIDES','CLIPS_PLANNED','GUIDE_IMAGE_READY',motion_review.REQUIRED,motion_review.APPROVED,sheet_review.UNCERTAIN} else 2
 if __name__=='__main__':raise SystemExit(main())
