@@ -32,11 +32,67 @@ class DepthTests(unittest.TestCase):
                       "origin": list(self.origin), "underlay": "clean.png",
                       "plane": "foreground", "ground_y": 30}
 
-    def build(self, layers):
+    def build(self, layers, **options):
         recipe = self.root / "recipe.json"
-        recipe.write_text(json.dumps({"layers": layers}), encoding="utf-8")
+        recipe.write_text(json.dumps({"layers": layers, **options}), encoding="utf-8")
         return background_scene.build(self.root / "map.png", recipe, self.root / "game",
                                       approved=True, frames=4)
+
+    def test_isolation_rejects_a_beam_left_on_the_ground_even_when_the_full_view_matches(self):
+        self.ground.save(self.root / "terrain.png")
+        with Image.open(self.root / "clean.png") as opened:
+            incomplete = opened.copy()
+        incomplete.putpixel((2, 5), (0, 0, 0, 0))
+        incomplete.save(self.root / "clean.png")
+        checks = [{"hide": [], "expected": "map.png"},
+                  {"hide": ["gate"], "expected": "terrain.png"}]
+        with self.assertRaisesRegex(ValueError, r"gate.*frame 0.*\(21, 16, 22, 17\)"):
+            self.build([self.layer], isolation_checks=checks)
+        self.assertFalse((self.root / "game").exists())
+
+    def test_isolation_catches_partly_baked_fog_and_preserves_independent_layers(self):
+        fog = {"id": "fog", "kind": "scenery", "plane": "terrain",
+               "origin": [15, 9], "poses": ["mist0.png", "mist1.png"]}
+        for i, alpha in enumerate((48, 112)):
+            mist = Image.new("RGBA", (32, 24), (190, 190, 190, alpha))
+            mist.save(self.root / f"mist{i}.png")
+        self.ground.save(self.root / "terrain.png")
+        mist_over_ground = self.ground.copy()
+        mist_over_ground.alpha_composite(mist, (15, 9))
+        mist_over_ground.crop((15, 9, 47, 33)).save(self.root / "fog-only.png")
+        checks = [{"hide": ["gate"], "frame": 2, "origin": [15, 9], "expected": "fog-only.png"},
+                  {"hide": ["fog"], "expected": "original.png"},
+                  {"hide": ["gate", "fog"], "expected": "terrain.png"}]
+        self.original.save(self.root / "original.png")
+        stained = self.original.copy()
+        stained.putpixel((16, 10), mist_over_ground.getpixel((16, 10)))
+        stained.save(self.root / "map.png")
+        with self.assertRaisesRegex(ValueError, r"fog.*frame 0"):
+            self.build([self.layer, fog], isolation_checks=checks[1:])
+        self.original.save(self.root / "map.png")
+        package = self.build([self.layer, fog], isolation_checks=checks)
+        scene = playback.load_scene(package)
+        self.assertEqual(scene.background.tobytes(), self.ground.tobytes())
+        self.assertEqual(playback.compose_frame(scene, 2).getpixel((20, 21)), self.original.getpixel((20, 21)))
+        self.assertEqual(playback.compose_frame(scene, 2).getpixel((27, 21)), mist_over_ground.getpixel((27, 21)))
+
+    def test_isolation_checks_every_pose_for_residue_on_another_layer(self):
+        self.ground.save(self.root / "terrain.png")
+        Image.new("RGBA", self.gate.size).save(self.root / "empty.png")
+        leak = {"id": "other", "kind": "scenery", "plane": "terrain",
+                "origin": list(self.origin), "poses": ["empty.png", "gate.png"]}
+        with self.assertRaisesRegex(ValueError, "gate.*frame 2"):
+            self.build([self.layer, leak], isolation_checks=[{"hide": ["gate"], "expected": "terrain.png"}])
+        self.assertFalse((self.root / "game").exists())
+
+    def test_isolation_rejects_unrelated_crops_and_bad_controls(self):
+        self.ground.crop((0, 0, 5, 5)).save(self.root / "corner.png")
+        check = {"hide": ["gate"], "expected": "corner.png"}
+        for invalid in ([], [check], [dict(check, hide=["typo"])], [dict(check, frame=4)],
+                        [dict(check, origin=[58, 40])], [dict(check, expected="../other.png")]):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.build([self.layer], isolation_checks=invalid)
+            self.assertFalse((self.root / "game").exists())
 
     def test_gate_is_a_real_cutout_and_ground_actor_sorts_at_its_feet(self):
         package = self.build([self.layer])

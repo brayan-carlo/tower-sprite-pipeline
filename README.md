@@ -121,6 +121,10 @@ The workflow separates fixed supports, articulated parts, foreground occluders a
 
 The Unity exporter creates native prefabs, sprite definitions, a separate projectile and a playable map scene. Archive checks and C# tests are distinct from observing the scene in Editor Play; that final engine check remains pending for the current development pilot. [Prepare and review the art](references/animated-turrets.md) · [Import and test in Unity](references/unity-turrets.md)
 
+## Check removable layers
+
+Ask Codex to inspect a map for objects, shadows or fog that remain after hiding a layer. The [map procedure](references/living-backgrounds.md#capas-que-se-pueden-ocultar) covers portable exports, Unity sprites and independent controls for the entire loop.
+
 ## Animate a game map
 
 Start with a flat PNG or JPEG, or describe a new map in Codex. Mark the route of a river, choose the wind direction and decide where a character passes behind scenery. Wildlife encounters can play on their own clock. The export contains a looping GIF, transparent layers and a scene manifest with positions, timing and depth.

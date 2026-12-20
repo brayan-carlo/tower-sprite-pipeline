@@ -126,6 +126,14 @@ La skill separa los apoyos fijos, las piezas articuladas, los elementos que pasa
 
 El exportador genera prefabs nativos, definiciones de sprites, proyectiles independientes y una escena de mapa. Comprobar el archivo y el código C# es distinto de observar la escena en Unity Play; esa última comprobación sigue pendiente en el piloto de desarrollo actual. [Preparar y revisar el arte](references/animated-turrets.md) · [Importar y probar en Unity](references/unity-turrets.md)
 
+## Capas que se pueden apagar
+
+Para crear un mapa, podés pedir «Dejame las construcciones y la niebla en capas que se puedan ocultar por separado y comprobá que el suelo quede limpio». Codex prepara el terreno despejado, los recortes y las pruebas de visibilidad.
+
+Para corregir una entrega existente, adjuntá la carpeta del mapa con `escena.json` y los PNG. También sirve la exportación Unity con la carpeta `Sprites`. Por ejemplo, «Usá $tower-sprite-pipeline. Cuando apago la casa y la niebla quedan restos. Revisá el fondo y las otras capas, corregí una copia con Python local y verificá el ciclo completo. Conservá el prefab y los originales».
+
+El [procedimiento de revisión y reparación](references/living-backgrounds.md#capas-que-se-pueden-ocultar) explica qué hacer cuando hay una imagen plana y cómo repetir el control sobre una copia exportada. Los recursos que faltan detrás de una pieza se reconstruyen visualmente.
+
 ## Animar un mapa de juego
 
 Empieza con un PNG o JPEG, o pide un mapa nuevo indicando el estilo. Puedes marcar por dónde corre un río, elegir la dirección del viento y decidir qué objetos tapan a los personajes al pasar. Los encuentros de fauna tienen su propio reloj. La entrega incluye un GIF en bucle, capas transparentes y un manifiesto con sus posiciones, tiempos y profundidad.

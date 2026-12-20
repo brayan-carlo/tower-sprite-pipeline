@@ -39,6 +39,92 @@ Usa `scenery` para material recortado que se deforma y para cualquier elemento q
 
 En el nivel superior, `fauna_variant` nombra la variante del GIF (p. ej. `cuervos`). El valor predeterminado es `fauna`. Los nuevos mapas con `scenery` guardan su paleta en `paleta.png`. Para conservar el color en una revisión, copia ese PNG de 16 × 16 junto a la receta y asígnale su ruta en `palette`. Si el fondo tiene transparencia, su composición PNG conserva el alfa. La previsualización GIF usa un fondo negro.
 
+## Capas que se pueden ocultar
+
+Distinguí entre pausar una animación y retirar un elemento del mapa. Si tiene que desaparecer, ocultá todo salvo `fondo.png` y revisá el terreno a tamaño nativo. Una casa incluye las vigas de los extremos, el techo, las paredes y su sombra de contacto. Conservá los muros independientes y reconstruí la textura del suelo hasta el borde del camino. En la niebla, seguí también las franjas tenues entre los árboles y la parte que no se mueve. Separá los planos de niebla que pasan por delante y por detrás de los troncos. Comprobá si el resplandor de una antorcha pertenece al fuego o a la iluminación fija.
+
+Prepará el terreno limpio como entrada o restaurá todo el elemento pintado con `underlay` y, cuando corresponda, `underlay_mask`. Usá una restauración común para objetos solapados. Para niebla semitransparente usá poses RGBA de `scenery` con el velo completo y sin suelo. Los tipos `water`, `wind` y `fire` pueden conservar material del original en la base y exportar sólo los cambios. Verificá qué se ve al retirarlos. Revisá cada recorte sobre fondos claro y oscuro y movelo temporalmente en una copia para detectar terreno adherido, huecos tapados y bordes rígidos.
+
+### Crear y verificar
+
+El agente prepara la separación, las referencias y la prueba. El usuario puede pedir «que pueda apagar la casa y la niebla» sin proporcionar máscaras, coordenadas ni archivos JSON. Si el mapa es nuevo, guardá el terreno limpio antes de montar las piezas. Si recibís una estampa plana, reconstruí el terreno oculto con texturas del mismo plano, respetando luces, camino, sombra y paleta. Marcá esa reconstrucción como aproximada. Revisala primero a tamaño nativo y guardala fuera del paquete como control. Conservá también una estampa de reposo revisada. Nunca tomes el fondo del candidato que se va a evaluar como evidencia de que quedó limpio.
+
+En el nivel superior de la receta, declará cada unidad que se puede ocultar en `isolation.groups`. Incluí todos sus identificadores exactos. Una casa puede incluir vigas y sombra, una niebla puede tener siete bandas. Una pieza con control independiente pertenece a otro grupo. Para una animación que deba moverse libremente por el mapa, conservá las oclusiones de los árboles o las rocas en planos independientes. Una máscara con su forma recortada en el efecto sólo sirve en su ubicación original.
+
+Agregá `isolation_checks` contra PNG externos revisados. Este extracto corresponde al [ejemplo ejecutable](../assets/examples/puesto-lunar/receta.json).
+
+```json
+{
+  "isolation": {
+    "ground": "piezas/terreno.png",
+    "groups": {"luz": ["baliza-esclusa"], "pasarela": ["baranda-pasarela"]}
+  },
+  "isolation_checks": [
+    {"hide": ["baranda-pasarela"], "origin": [124, 85], "expected": "piezas/suelo-baranda.png"},
+    {"hide": ["baliza-esclusa"], "origin": [208, 34], "expected": "piezas/suelo-baliza.png"},
+    {"hide": ["baliza-esclusa", "baranda-pasarela"], "expected": "piezas/terreno.png"},
+    {"hide": [], "frame": 0, "expected": "reposo.png"}
+  ]
+}
+```
+
+En mapas jugables con capas removibles usá `--require-isolation`. El constructor reabre los PNG antes de publicar. La receta con `isolation` activa la misma verificación aunque se omita la opción. Los paquetes históricos se pueden reproducir con su receta anterior. Para certificar una revisión, migrá sus controles.
+
+- `ground` cubre el mapa entero sin capas. Debe coincidir con `fondo.png`.
+- Para cada grupo y para la unión de todos, cada cuadro necesita una referencia con esos IDs ocultos y el resto del ambiente visible, sin actores ni fauna. La prueba compara RGBA exacto. Cada integrante tiene que producir un cambio en alguna zona examinada. Incluí los extremos, la sombra, los huecos y los solapamientos aunque queden fuera del antiguo recorte.
+- `origin` sitúa la esquina superior izquierda del control y vale `[0, 0]` por defecto. El tamaño del PNG fija el área. Si otra animación cruza la región, prepará controles por fase con `frame` desde cero. Sin `frame` se recorre todo el ciclo. Con `hide: []` comprobá al menos una composición completa contra la estampa de reposo.
+- Después de extraer la entrega, repetí el control sobre esa copia con `python -B scripts/background_isolation.py mapa --controls editables/receta.json --output revision-nueva`. La salida contiene vistas del fondo, la composición visible, los grupos ocultos y cada grupo sobre el terreno. Revisá esas vistas independientemente del GIF. Si algo falla, corregí los editables y repetí antes de entregar.
+
+### Reparar un mapa ya exportado
+
+Trabajá fuera del proyecto, sobre una copia extraída. Usá la carpeta que contiene `escena.json` y `fondo.png` o la variante Unity con `Sprites/fondo.png` y `Sprites/capas/`. Si hay varias escenas en `Generated`, seleccioná la solicitada. Leé el manifiesto y la jerarquía antes de agrupar. En este ejemplo, las capas de niebla tienen el prefijo `niebla_`.
+
+```sh
+python -B scripts/background_isolation.py Aldea --group casa=casa --group "niebla=niebla_*" --output diagnostico
+```
+
+El diagnóstico sin controles escribe `revision.json` y vistas PNG. El estado `review` y la salida 2 indican falta de referencias. `--frame` sólo selecciona la vista. Con `--controls`, `failed` y la salida 1 indican diferencias o controles incompletos. Leé el área, el cuadro, la vista esperada y la obtenida. Un resultado `passed` y salida 0 sólo verifica las áreas declaradas. Si el usuario pidió únicamente revisión, terminá con la evidencia.
+
+Para reparar, preferí reconstruir desde la receta editable. Si sólo hay un mapa exportado, prepará `controles.json` con `isolation`, `isolation_checks` y una entrada `repair`. Usá la huella `source_sha256` del diagnóstico para vincular la reparación a esa versión de los PNG y el manifiesto. Ante una huella distinta, comprobá primero si el mapa ya pasa los controles. Revisá cualquier cambio posterior antes de adaptar la corrección.
+
+```json
+{
+  "repair": {
+    "source_sha256": "huella del diagnostico original",
+    "layers": {
+      "casa": {"image": "arte/casa-completa.png"},
+      "niebla_norte": {"behind": "arte/velo-risco.png", "space": "linear"}
+    }
+  }
+}
+```
+
+El ejemplo muestra dos operaciones. Agregá las otras piezas que lo necesiten. El agente prepara los PNG con los permisos de edición del encargo. Si falta permiso para editar imágenes con Python, pedilo una sola vez al operador actual. Conservá el original y los recursos de otros grupos.
+
+| Operación | Arte que prepara el agente |
+| --- | --- |
+| `image` | Un recorte RGBA completo para una textura única. Recuperá puntas, sombra y huecos. |
+| `poses` | Lista de rutas RGBA, una por cuadro, con el mismo ritmo. Si se reutiliza un archivo, repetí la misma ruta en los pasos que lo comparten. |
+| `behind` | Velo RGBA fijo que va detrás de la animación existente. Transferí la parte fija que sacaste del suelo. Ajustá su alfa contra el terreno limpio, sin arrastrar suelo ni duplicar la densidad entre bandas. Usá `space` igual a `srgb` por defecto o `linear` cuando corresponda al material. Verificá el aspecto en el motor. |
+
+Cada PNG mantiene el lienzo anterior o lo amplía con márgenes simétricos. En Unity, ampliar requiere un sprite Single con pivote centrado. La herramienta conserva centros, rutas, archivos .meta y prefab. Si hay cuadros ausentes, atlas o cambios de pivote que necesiten otra estructura, reconstruí desde los editables. Ejecutá sobre carpetas nuevas.
+
+```sh
+python -B scripts/background_repair.py Aldea --controls editables/controles.json --output corregido/Aldea
+python -B scripts/background_isolation.py corregido/Aldea --controls editables/controles.json --output revision-final
+```
+
+Cuando el usuario necesite un parche de Unity, leé la ruta original desde el proyecto o el export. Agregá `--unity-path` con la ruta desde `Assets` y usá una carpeta de salida nueva. Este ejemplo supone que la carpeta del mapa se llama `Aldea`.
+
+```sh
+python -B scripts/background_repair.py Aldea --controls editables/controles.json --output entrega --unity-path Assets/Mapas/Aldea
+python -B scripts/background_isolation.py entrega/Aldea --controls editables/controles.json --output verificacion
+```
+
+Esta variante deja el mapa y el `.unitypackage` uno al lado del otro. El parche contiene sólo los PNG y el manifiesto que cambiaron, con sus metadatos de importación originales. Requiere la instalación de origen. Para instalarlo usá Assets > Import Package > Custom Package en una copia del proyecto.
+
+Entregá los controles, los recortes fuente y el resultado verificado fuera de Assets. Para Unity, evitá dos copias del mismo GUID en un solo proyecto. Probá en una copia del proyecto ocultando y reactivando cada grupo, ambos juntos y después el ciclo en Play. Usá el control de visibilidad del objeto. Pausar su animación conserva el cuadro actual. Separá la revisión en el motor de la composición de referencia de Pillow. Si la niebla tiene huecos para árboles, movela en una copia y documentá si esos huecos viajan con ella. Una prueba de visibilidad no certifica que el efecto se pueda reubicar.
+
 ## Construcción y reproducción
 
 Desde la raíz de la skill, usa Python con Pillow, NumPy y FFmpeg. El [ejemplo del puesto lunar](../README.md#animate-a-game-map) incluye el arte y una receta ejecutable para comprobar la instalación.

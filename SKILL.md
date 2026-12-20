@@ -1,6 +1,6 @@
 ---
 name: tower-sprite-pipeline
-description: Use for layered game maps, environmental animation, original or supplied turrets with articulated parts, eight-direction tracking, attack, reload and separate projectiles, native Unity turret prefabs and playable map scenes, and directional character sprites, sequences or local GIF repairs.
+description: Use for layered game maps, repairing baked-in objects or fog after hiding Unity layers (quedan restos al ocultar capas), environmental animation, original or supplied turrets with articulated parts, eight-direction tracking, attack, reload and separate projectiles, native Unity turret prefabs and playable map scenes, and directional character sprites, sequences or local GIF repairs.
 ---
 
 # Tower Sprite Pipeline
@@ -31,6 +31,10 @@ When a user identifies a missed movement, preserve their observation with the cl
 
 - For “dale vida a este fondo”, “brisa hacia la izquierda”, “el río sale por aquí” or “una variante con vida”, read the [environmental interpretation and encounter guide](references/environmental-coherence.md) and [living backgrounds](references/living-backgrounds.md). Inventory each visible family, exposure, load, attachment and protected material at game scale. Translate wind and flow directions separately into the editable recipe. Check the decoded result against annotated controls before approval.
 - For original maps or a batch with delegated technical approval, follow [creating maps in layers](references/layered-map-production.md). Test a walking sprite behind foreground solids and through openings. When the brief includes wildlife, choose animals and small actions that fit the habitat. Keep each encounter optional in the game and publish the quiet ambient loop as its own GIF.
+
+For new playable maps, treat separately switchable objects and effects as removable by default. Start with reviewed clean ground. Keep the full silhouette, contact shadow and stationary part of an animated effect with its owner. Follow [layer isolation and repair](references/living-backgrounds.md#capas-que-se-pueden-ocultar). Prepare the groups, independent controls and art yourself. Build with `--require-isolation` and rerun `background_isolation.py` on the delivered package. Preserve legacy playback for existing recipes.
+
+For residues in an existing portable or Unity map, inspect the actual export with `background_isolation.py`. If only a recording is available, locate the frames and obtain the assets before naming a cause. For repair requests, reconstruct missing terrain and missing parts locally when authorized, run `background_repair.py` on a copy or rebuild from the editable recipe, then retest. Keep controls and reusable corrections with the editables. A missing reference calls for visual reconstruction and review by the agent. Never certify a candidate against its own background. Report PNG checks, visual review, free relocation and Unity Play separately.
 
 - For a frontal, rear or three-quarter walk or attack, a walking turn, or a sequence such as «camina de perfil, gira hacia mí y ataca», follow [directional views and sequences](references/directional-views.md). Plan the requested clips and reuse reviewed angle-specific guides. A standalone walk, turn or attack produces one clip. The turn binds two poses and the sequence preview reuses approved clips at their own game timing.
 

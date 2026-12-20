@@ -1,4 +1,17 @@
 {
+  "isolation": {
+    "ground": "piezas/terreno.png",
+    "groups": {
+      "luz": ["baliza-esclusa"],
+      "pasarela": ["baranda-pasarela"]
+    }
+  },
+  "isolation_checks": [
+    {"hide": ["baranda-pasarela"], "origin": [124, 85], "expected": "piezas/suelo-baranda.png"},
+    {"hide": ["baliza-esclusa"], "origin": [208, 34], "expected": "piezas/suelo-baliza.png"},
+    {"hide": ["baliza-esclusa", "baranda-pasarela"], "expected": "piezas/terreno.png"},
+    {"hide": [], "frame": 0, "expected": "reposo.png"}
+  ],
   "layers": [
     {
       "id": "baliza-esclusa",

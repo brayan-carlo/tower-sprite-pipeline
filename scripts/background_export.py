@@ -71,9 +71,12 @@ def _read_placement(root, entry):
     return Placement(path, position)
 
 
-def load_scene(root):
+def load_scene(root, *, unity_sprites=False):
     root = Path(root).resolve()
-    data = json.loads((root / "escena.json").read_text(encoding="utf-8"))
+    textures = (root / "Sprites").resolve() if unity_sprites else root
+    if not textures.is_relative_to(root):
+        raise ValueError("Sprites must stay inside the map")
+    data = json.loads((root / "escena.json").read_text(encoding="utf-8-sig"))
     depth_scene = data.get("schema") == "tower_background_v2"
     width, height = data["width"], data["height"]
     count, frame_ms = data["frames"], data["frame_ms"]
@@ -87,7 +90,10 @@ def load_scene(root):
     if not isinstance(fauna_variant, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", fauna_variant):
         raise ValueError("Invalid fauna variant")
 
-    background = _read_png(root / "fondo.png")
+    path = (textures / "fondo.png").resolve()
+    if not path.is_relative_to(textures):
+        raise ValueError("fondo.png must stay inside the map")
+    background = _read_png(path)
     if background.size != (width, height):
         raise ValueError("fondo.png must match escena.json dimensions")
     needs_matte = background.getchannel("A").getextrema() != (255, 255)
@@ -111,7 +117,7 @@ def load_scene(root):
                             or (plane == "foreground" and (type(ground_y) is not int or kind != "scenery"))
                             or (plane != "foreground" and ground_y is not None)):
             raise ValueError(f"Invalid actor depth in layer {identifier!r}")
-        placements = tuple(_read_placement(root, entry) for entry in layer["frames"])
+        placements = tuple(_read_placement(textures, entry) for entry in layer["frames"])
         layers.append(Layer(order, kind == "fauna", blend, placements, plane, ground_y, identifier))
 
     layers.sort(key=lambda layer: layer.order)
@@ -124,8 +130,11 @@ def load_scene(root):
     if "palette" in data:
         if data["palette"] != "paleta.png":
             raise ValueError("Invalid package palette reference")
-        palette = root / "paleta.png"
-        if palette.is_symlink() or _read_png(palette).size != (16, 16):
+        # Unity exports can omit the optional GIF palette. Never relax portable package checks.
+        palette = textures / "paleta.png"
+        if unity_sprites and not palette.exists() and not palette.is_symlink():
+            palette = None
+        elif palette.is_symlink() or _read_png(palette).size != (16, 16):
             raise ValueError("Invalid package palette")
     events = load_events(root, data["events"], count, frame_ms, ids) if "events" in data else None
     return Scene(background, needs_matte, count, frame_ms, fauna_variant, tuple(layers), palette, events)

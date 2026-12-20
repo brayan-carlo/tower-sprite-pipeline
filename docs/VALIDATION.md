@@ -1,5 +1,11 @@
 # Publication validation
 
+## 20 December 2026 map layers
+
+The map and installation suites passed 113 and 3 tests respectively. The lunar example reproduced the same 11 files as the earlier build. Its isolation checks compare bare ground, the hidden railing, the hidden beacon, both hidden together and the restored view. [Run the example](LIVING-MAPS.md).
+
+The repair tests cover misplaced pixels, incomplete controls, animation, centered sprite expansion, changed inputs and original Unity asset identifiers. The patch writer reopens the archive and compares the payloads. Import and Play mode still need verification in the destination Unity project.
+
 ## 13 December 2026 review
 
 The installed and public copies share the new runtime checks. The inventory covers 247 skill files and 19 gallery files. The public distribution keeps the gallery links and portable fixture handling. Private QA artwork and internal planning notes stay outside the checkout.

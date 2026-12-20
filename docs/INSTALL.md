@@ -83,6 +83,22 @@ git clone https://github.com/brayan-carlo/tower-sprite-pipeline.git $skillDirect
 
 Open Codex with the skill available, attach an isolated PNG and ask for one action and view. You can name `$tower-sprite-pipeline` explicitly. [Skill entry point](../SKILL.md)
 
+## Update an existing installation
+
+If your installation is a Git clone of this repository, open a terminal in the folder that contains `SKILL.md`. Check that the branch is `main`, the working tree is clean and `origin` points to this repository. Preserve any local edits before updating.
+
+Para actualizar una copia instalada con Git, abrí una terminal en la carpeta que contiene `SKILL.md`. Comprobá que estés en `main`, que no haya cambios locales y que `origin` apunte a este repositorio. Guardá tus modificaciones antes de actualizar.
+
+```sh
+git status --short --branch
+git remote get-url origin
+git pull --ff-only origin main
+```
+
+For a ZIP installation, keep a backup outside the skills directory and install a fresh copy from [main](https://github.com/brayan-carlo/tower-sprite-pipeline/archive/refs/heads/main.zip). Restart Codex and open a new chat. [Verify the map tools](LIVING-MAPS.md).
+
+Si instalaste con ZIP, guardá la versión anterior fuera del directorio de skills e instalá una copia nueva de [main](https://github.com/brayan-carlo/tower-sprite-pipeline/archive/refs/heads/main.zip). Dejá la carpeta con el nombre `tower-sprite-pipeline`. Reiniciá Codex y abrí un chat nuevo. [Probar las capas del mapa](LIVING-MAPS.md).
+
 ## Turret and Unity commands
 
 From the repository root, `python -B scripts/turret_workflow.py --help` lists the layered build, demo and Unity export commands. The agent prepares the art layers and recipe from the supplied image, then uses that same package for previews and prefabs. [Authoring and review](../references/animated-turrets.md) · [Unity import and Play checks](../references/unity-turrets.md)

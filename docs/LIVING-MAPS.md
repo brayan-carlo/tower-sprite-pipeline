@@ -17,7 +17,8 @@ Usa Python 3.12 con las dependencias del repositorio y FFmpeg en el PATH. Tambi√
 ```sh
 python -m pip install -r requirements.txt
 ffmpeg -version
-python -B scripts/background_scene.py assets/examples/puesto-lunar/reposo.png assets/examples/puesto-lunar/receta.json ../lunar-demo --approved
+python -B scripts/background_scene.py assets/examples/puesto-lunar/reposo.png assets/examples/puesto-lunar/receta.json ../lunar-demo --approved --require-isolation
+python -B scripts/background_isolation.py ../lunar-demo --controls assets/examples/puesto-lunar/receta.json --output ../lunar-isolation
 python -B scripts/background_motion_review.py ../lunar-demo --output ../lunar-review.json
 ```
 

@@ -16,6 +16,7 @@ from background_effects import render_layer
 from background_events import pack_events
 from background_environment import apply_environment_wind, wind_at_rest
 from background_export import export_gifs
+from background_isolation import verify_isolation, verify_recipe
 from background_scenery import Scenery, read_recipe_png
 from sheet_workflow_state import sha_file
 from sheet_video import resolve_ffmpeg
@@ -147,7 +148,8 @@ def _scene_order(layer):
     return ("terrain", "foreground", "air").index(_plane(layer)), layer.get("ground_y", 0)
 
 
-def build(source, recipe_file, output, *, frames=100, frame_ms=80, approved=False, fauna_requested=False):
+def build(source, recipe_file, output, *, frames=100, frame_ms=80, approved=False,
+          fauna_requested=False, require_isolation=False):
     if not approved:
         raise ValueError("An approved proposal is required")
     if type(frames) is not int or frames < 2 or type(frame_ms) is not int or not 20 <= frame_ms <= 655350 or frame_ms % 10:
@@ -158,6 +160,9 @@ def build(source, recipe_file, output, *, frames=100, frame_ms=80, approved=Fals
     if output.is_relative_to(Path(__file__).resolve().parents[1]):
         raise ValueError("Choose an output directory outside the installed skill")
     recipe = json.loads(recipe_file.read_text(encoding="utf-8-sig"))
+    strict = require_isolation or "isolation" in recipe
+    if strict and (not recipe.get("isolation") or not recipe.get("isolation_checks")):
+        raise ValueError("La entrega por capas requiere isolation e isolation_checks")
     layers = validate_layers(recipe, fauna_requested)
     variant = recipe.get("fauna_variant", "fauna")
     if not isinstance(variant, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", variant):
@@ -217,6 +222,10 @@ def build(source, recipe_file, output, *, frames=100, frame_ms=80, approved=Fals
             descriptor["events"] = encounters
         manifest = package / "escena.json"
         manifest.write_text(json.dumps(descriptor, indent=2), encoding="utf-8")
+        if strict:
+            verify_recipe(package, recipe_file.parent, recipe)
+        elif "isolation_checks" in recipe:
+            verify_isolation(package, recipe_file.parent, recipe["isolation_checks"])
         keep_palette = bool(scenery or encounters) and "palette" not in descriptor
         export_gifs(package, keep_generated_palette=keep_palette)
         if keep_palette:
@@ -235,4 +244,6 @@ if __name__ == "__main__":
     parser.add_argument("--frame-ms", type=int, default=80)
     parser.add_argument("--approved", action="store_true")
     parser.add_argument("--fauna-requested", action="store_true")
+    parser.add_argument("--require-isolation", action="store_true",
+                        help="Require clean ground, restored view and full-cycle group checks")
     print(build(**vars(parser.parse_args())))

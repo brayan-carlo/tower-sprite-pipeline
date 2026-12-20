@@ -4,6 +4,8 @@ Cuando el usuario pida varios mapas, elige una mecánica visual reconocible para
 
 Para convertir el terreno y su receta en capas y GIF, usa el [comando de construcción y el ejemplo de cruce con un actor](living-backgrounds.md#construcción-y-reproducción).
 
+En cada mapa jugable con elementos que se puedan apagar, designá los grupos desde el boceto. Guardá el terreno despejado antes de agregar edificios, sombras y velos de niebla. Para cada grupo, reservá una referencia con el resto de la escena visible. Aplicá la [prueba de aislamiento](living-backgrounds.md#capas-que-se-pueden-ocultar) con `--require-isolation` antes de preparar la entrega.
+
 ## Arte y terreno jugable
 
 Prepara una [ficha de hábitat, fuerzas y organismos](environmental-coherence.md) por mapa. Vincula cada marca de la captura al objeto o tramo en píxeles nativos. En un lote con vida ambiental, selecciona un encuentro concreto por hábitat y dibuja sus poses al tamaño en que se verá junto a los edificios o el camino.
@@ -44,6 +46,8 @@ En una orilla pintada, un reflejo turquesa puede pertenecer a una roca mojada. T
 En un efecto de luz recortado, inspecciona los cuatro bordes del alfa. Si un borde interior corta tejido luminoso, amplía el recorte hasta abarcarlo y lleva el pulso a cero al abandonar la silueta. Comprueba los píxeles a ambos lados de la antigua costura en el GIF. Un recorte que termina en el límite real del mapa puede conservar luz hasta ese límite.
 
 ## Aprobación de un lote
+
+- Volvé a abrir el paquete de cada mapa y repetí los controles con la receta. Revisá visualmente el fondo, los grupos ocultos por separado y juntos, y la composición restaurada. Si quedan restos, corregí los editables, reconstruí y volvé a medir. Una revisión sin controles queda pendiente.
 
 - Reproduce cada GIF durante tres vueltas a su cadencia real. Observa a escala de juego cada movimiento anunciado. Examina el empalme del último cuadro al primero junto con los pasos interiores.
 - Sigue dos detalles en cada tramo de corriente y comprueba el cruce de una pieza mecánica delante de la caída. Revisa cada copa y cada grupo de la familia inventariada, incluidos los extremos del cuadro. Comprueba suelo, nieve, orillas y herrajes a lo largo de todo el ciclo.
