@@ -1,0 +1,19 @@
+{
+  "body": {
+    "thigh": 54, "shin": 48, "hip": 30.8, "ankle": 13.5, "heel": 12, "ball": 20.5, "toe": 13,
+    "sacrum": 11, "waist": 9, "chest": 63, "neck_forward": 13, "head_forward": 17,
+    "neck": 15, "sternum": 7.5, "shoulder_height": 57, "clavicle": 41,
+    "arm": 45, "forearm": 39
+  },
+  "walk_control": "ogro-marcha-v1.npz",
+  "attachments": {
+    "tela.L": "pelvis", "tela.R": "pelvis", "cuero": "pelvis",
+    "barba": "head", "manto": "clavicle.L"
+  },
+  "gait": {
+    "arms": "symmetric", "left_load": 0.8, "right_load": 0.62,
+    "left_clearance": 1.5, "right_clearance": 1.5, "transfer": 1.22,
+    "recovery": 1.07, "front_reach": 0.83, "stabilization": 0.46,
+    "knee_min": 11, "elbow_min": 9
+  }
+}

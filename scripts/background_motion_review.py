@@ -34,7 +34,19 @@ class LayerMotion:
         "decoded_exclusive_pixels": 0, "decoded_shared_pixels": 0,
     })
 
-    def accumulate(self, mask, owners, decoded, delta, seam):
+    peak: dict = field(default_factory=lambda: {"pixels": 0, "rgb_sum": 0})
+    closure: dict = field(default_factory=lambda: {"pixels": 0, "rgb_sum": 0})
+
+    def accumulate(self, mask, owners, decoded, delta, seam, transition):
+        area = mask & decoded
+        sample = {"pixels": int(area.sum()), "rgb_sum": int(delta[area].sum())}
+        if seam:
+            self.closure = sample
+        else:
+            for key, value in sample.items():
+                if value > self.peak[key]:
+                    self.peak[key] = value
+                    self.peak[key + "_transition"] = transition
         exclusive = mask & (owners == 1)
         shared = mask & (owners > 1)
         decoded_exclusive = exclusive & decoded
@@ -53,7 +65,7 @@ class LayerMotion:
         if seam:
             self.seam = counts
 
-    def result(self, playback):
+    def result(self, playback, frames):
         if playback == "static":
             status = "static_timeline_changed" if self.rgba_pixel_transitions else "static"
         elif self.decoded_exclusive_pixel_transitions:
@@ -68,7 +80,16 @@ class LayerMotion:
             status = "not_visible_in_composite"
         else:
             status = "no_rgba_motion_in_canvas"
-        return {"status": status, **asdict(self)}
+        result = {"status": status, **asdict(self)}
+        peak, closure = result.pop("peak"), result.pop("closure")
+        if playback == "loop":
+            ratios = {k: closure[k] / peak[k] if peak[k] else None for k in closure}
+            warning = any(closure[k] > 1.5 * peak[k] for k in closure)
+            result["continuity"] = dict(
+                peak_internal=peak, closure=closure, transition=[frames - 1, 0],
+                ratios=ratios, advisory_threshold=1.5,
+                status="review" if warning else "periodic" if peak["pixels"] else "inactive")
+        return result
 
 
 def _intersection(a, b):
@@ -154,7 +175,7 @@ def _raw_pixel_changes(before, after, box):
     return int(changed.sum())
 
 
-def _step(scene, before, after, layer_evidence, unexpected_union, *, seam):
+def _step(scene, before, after, layer_evidence, unexpected_union, *, seam, transition):
     before_patches, before_source, before_gif, before_fauna = before
     after_patches, after_source, after_gif, after_fauna = after
     source_changed = np.any(before_source != after_source, axis=2)
@@ -195,7 +216,7 @@ def _step(scene, before, after, layer_evidence, unexpected_union, *, seam):
                 if mask is not None:
                     visible |= np.asarray(mask.crop(box))
             decoded = decoded & visible
-        layer_evidence[index].accumulate(impact, _window(owners, box), decoded, _window(gif_delta, box), seam)
+        layer_evidence[index].accumulate(impact, _window(owners, box), decoded, _window(gif_delta, box), seam, transition)
     return {"expected_changed_pixels": int(source_changed.sum()),
             "decoded_changed_pixels": int(gif_changed.sum()), "unexpected_changed_pixels": int(unexpected.sum())}
 
@@ -248,16 +269,16 @@ def _review_variant(path, scene, specs, *, include_fauna, control=None):
             if first is None:
                 first = current
             else:
-                counts = _step(scene, previous, current, evidence, unexpected_union, seam=False)
+                counts = _step(scene, previous, current, evidence, unexpected_union, seam=False, transition=[index - 1, index])
                 maximum = {kind: max(count, maximum[kind]) for kind, count in counts.items()}
                 total_unexpected += counts["unexpected_changed_pixels"]
             previous = current
 
-    seam = _step(scene, previous, first, evidence, unexpected_union, seam=True)
+    seam = _step(scene, previous, first, evidence, unexpected_union, seam=True, transition=[scene.frames - 1, 0])
     total_unexpected += seam["unexpected_changed_pixels"]
     duration_mismatches = [{"frame": i, "duration_ms": actual} for i, actual in enumerate(durations)
                            if actual != scene.frame_ms]
-    layer_reports = {spec["id"]: motion.result(spec.get("playback", "loop"))
+    layer_reports = {spec["id"]: motion.result(spec.get("playback", "loop"), scene.frames)
                      for (spec, _), motion in zip(selected, evidence, strict=True)}
     statuses = {report["status"] for report in layer_reports.values()}
     failure = (metadata["loop"] != 0 or total_unexpected or transparent_pixels or duration_mismatches
@@ -273,7 +294,27 @@ def _review_variant(path, scene, specs, *, include_fauna, control=None):
             "layers": layer_reports}, comparison.result() if comparison else None
 
 
-def review_scene(package):
+def _protected_check(path, mask):
+    union = np.zeros_like(mask)
+    first_hit = None
+    with Image.open(path) as gif:
+        first = previous = np.asarray(gif.convert("RGB"))
+        for index in range(1, gif.n_frames + 1):
+            if index < gif.n_frames:
+                gif.seek(index)
+                current = np.asarray(gif.convert("RGB"))
+            else:
+                current = first
+            affected = mask & np.any(previous != current, axis=2)
+            if first_hit is None and affected.any():
+                first_hit = [index - 1, index % gif.n_frames]
+            union |= affected
+            previous = current
+    return dict(pixels=int(union.sum()), first_transition=first_hit,
+                bbox=Image.fromarray(union).getbbox(), closure_pixels=int(affected.sum()))
+
+
+def review_scene(package, protected_mask=None):
     """Return attribution counts per pixel and transition, including the last-to-first step."""
     root = Path(package)
     scene = load_scene(root)
@@ -309,6 +350,21 @@ def review_scene(package):
             report["encounters"]["gif_sha256"] = _file_hash(life)
         if report["encounters"]["status"] == "failed":
             report["status"] = "failed"
+    if protected_mask is not None:
+        with Image.open(protected_mask) as source:
+            if (source.format != "PNG" or source.mode != "L" or source.size != scene.background.size
+                    or source.n_frames != 1 or set(np.unique(np.asarray(source))) - {0, 255}):
+                raise ValueError("Expected a binary L PNG at native resolution")
+            mask = np.asarray(source) == 255
+        report["protected_mask_sha256"] = _file_hash(Path(protected_mask))
+        targets = dict(variants)
+        if scene.events and life.is_file():
+            targets[life.name] = report["encounters"]
+        for name, entry in targets.items():
+            if entry.get("metadata", {}).get("compatible", True):
+                entry["protected"] = _protected_check(root / name, mask)
+                if entry["protected"]["pixels"]:
+                    entry["status"] = report["status"] = "failed"
     return report
 
 
@@ -318,9 +374,10 @@ def main():
         "Confirmed motion or timing failures return exit status 1."))
     parser.add_argument("package", type=Path)
     parser.add_argument("--output", type=Path, help="write the JSON report to this file instead of stdout")
+    parser.add_argument("--protected-mask", type=Path, help="Binary L PNG, protected pixels white")
     arguments = parser.parse_args()
     try:
-        report = review_scene(arguments.package)
+        report = review_scene(arguments.package, arguments.protected_mask)
         rendered = json.dumps(report, indent=2, ensure_ascii=False) + "\n"
         if arguments.output:
             arguments.output.write_text(rendered, encoding="utf-8")

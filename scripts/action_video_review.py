@@ -197,6 +197,8 @@ def context(manifest, attempt):
             evidence[field] = profile["subject"][field]
     if selection and "stride_contacts" in attempt["raw_candidate"]:
         evidence["stride_contacts"] = attempt["raw_candidate"]["stride_contacts"]
+    if "low_contrast_hints" in preview:
+        evidence["low_contrast_hints"]=preview["low_contrast_hints"]
     if "edge_contact_hints" in preview:
         evidence["edge_contact_hints"] = preview["edge_contact_hints"]
     return evidence

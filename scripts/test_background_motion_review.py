@@ -69,6 +69,41 @@ class BackgroundMotionReviewTests(unittest.TestCase):
         self.addCleanup(workspace.cleanup)
         self.fixture = SceneFixture(workspace.name)
 
+    def test_binary_protection_catches_expected_color_and_closure(self):
+        scene = self.fixture
+        scene.layer("grass", [RED, GREEN])
+        scene.gif([{(1, 1): RED}, {(1, 1): GREEN}])
+        self.assertEqual(scene.review()["status"], "passed")
+        path = scene.root / "mask.png"
+        mask = Image.new("L", scene.size)
+        mask.putpixel((0, 0), 255)
+        mask.save(path)
+        self.assertEqual(review_scene(scene.root, path)["status"], "passed")
+        mask.putpixel((1, 1), 255)
+        mask.save(path)
+        report = review_scene(scene.root, path)
+        self.assertEqual(report["status"], "failed")
+        self.assertEqual(report["variants"]["ambiente.gif"]["protected"],
+                         dict(pixels=1, bbox=(1, 1, 2, 2), first_transition=[0, 1], closure_pixels=1))
+        for invalid in (Image.new("L", (2, 3)), Image.new("L", scene.size, 128), mask.convert("RGB")):
+            invalid.save(path)
+            with self.assertRaises(ValueError):
+                review_scene(scene.root, path)
+
+    def test_jump_periodic_and_inactive(self):
+        for values, status in (([0, 40, 80, 120], "review"), ([0, 40, 80, 40], "periodic")):
+            scene = self.fixture
+            scene.layers.clear()
+            colors = [(v, 0, 0) for v in values]
+            scene.layer("fog", colors)
+            scene.layer("quiet", [GREEN]*4, (2, 1))
+            scene.gif([{(1, 1): c, (2, 1): GREEN} for c in colors])
+            layers = scene.review()["variants"]["ambiente.gif"]["layers"]
+            self.assertEqual(layers["quiet"]["continuity"]["status"], "inactive")
+            self.assertEqual(layers["fog"]["continuity"]["status"], status)
+            self.assertEqual(layers["fog"]["continuity"]["transition"], [3, 0])
+            self.assertEqual(layers["fog"]["continuity"]["ratios"]["rgb_sum"], values[-1]/40)
+
     def test_palette_can_erase_one_layer_while_the_other_still_moves(self):
         self.fixture.layer("low-contrast", [(28, 28, 28, 255), (29, 29, 29, 255)])
         self.fixture.layer("flame", [(*BLACK, 255), (*RED, 255)], (5, 2))

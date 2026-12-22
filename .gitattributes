@@ -12,3 +12,5 @@ LICENSE text eol=lf
 *.gz binary
 # Contract and replay tests compare these fixtures byte for byte.
 **/assets/fixtures/** -text
+*.npz binary
+*.cmd text eol=crlf

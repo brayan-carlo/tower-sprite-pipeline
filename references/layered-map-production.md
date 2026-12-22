@@ -64,3 +64,15 @@ python scripts/background_motion_review.py mapa/juego --output mapa/qa/movimient
 ```
 
 Lee `status` en el JSON. `passed` confirma las comprobaciones automáticas. En `review`, inspecciona las capas que comparten todos sus cambios con otra. `failed` identifica un fallo de movimiento, tiempos o estabilidad que requiere corrección. El informe conserva las huellas del GIF y del manifiesto. Después de corregir, usa la misma paleta, vuelve a comprobar el paquete final y regenera cualquier demostración que dependa de él.
+
+## Calzada y reconstrucción portátil
+
+Si se incluyen puestos fijos, revisá cada apoyo con la máscara de calzada y la huella de la base a tamaño nativo. Usá la posición y el pivote de la receta, en píxeles desde arriba a la izquierda. Pasá a `scripts/map_footprint.py CALZADA.png BASE.png posicion.json` un JSON como el siguiente.
+
+```json
+{"position":[15,30],"pivot":[5,4],"threshold":128,"tolerance":0,"path":[[23,0],[23,30],[23,63]],"radius":10}
+```
+
+El origen es posición menos pivote. Cada alfa debe ser estrictamente mayor que el umbral. La tolerancia en píxeles requiere una decisión explícita para invasiones deliberadas. Se rechazan recortes de la base. Con eje y radio se calculan distancia mínima al recorrido e intervalos cubiertos por longitud de arco en píxeles. Omití ambos cuando el integrador no haya facilitado el alcance. Si la posición de receta incluye escalado, prepará las máscaras y el pivote ya transformados con ese mismo filtro.
+
+Para un paquete reproducible, guardá el árbol `herramientas/tower-sprite-pipeline/scripts/` dentro de la entrega. Incluí la licencia que corresponda, dependencias y versiones del intérprete usadas, ruedas locales cuando esté permitida su distribución, recetas, recursos con rutas relativas y un manifiesto de huellas. Revisá licencias del arte y las dependencias antes de distribuirlas. Conservá los módulos importados también en rutas opcionales. Colocá el directorio de reconstrucción fuera de la herramienta, por ejemplo `reconstruido/` junto a `herramientas/`. Extraé el ZIP en otra raíz y reconstruí desde allí con las dependencias locales, sin PYTHONPATH apuntando a la instalación. Compará inventario y SHA-256 de todos los archivos de escena. La prueba `test_review_controls.ReviewControls.test_real_rebuild_from_portable_zip` usa un mapa sintético de seis cuadros. Conservá la protección contra salidas bajo la skill.

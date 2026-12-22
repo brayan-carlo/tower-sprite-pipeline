@@ -767,6 +767,20 @@ async function publishedPricing(c, { api, html, markdown, mime = "text/markdown;
   return {result, calls};
 }
 
+test("undated H3 synthetic receipt requires ordered rates, exact arithmetic and the same base", async () => {
+  const terms = "Billing is calculated per second of video generated. Standard rates are $0.05, $0.08, and $0.16 per second at 480p, 768p, and 1080p, respectively. For example, 5 seconds of video at 768p costs $0.40.";
+
+  for (const [sample, price] of [[terms, .05], [terms, .04], [terms.replace("$0.40", "$0.41"), .05],
+    [terms.replace("$0.16", "$0.06"), .05], [terms + " Fees apply.", .05], [terms.replace("768p costs", "480p costs"), .05]]) {
+    const c = await h3Fixture();
+    const {result} = await publishedPricing(c, {markdown: markdownFor(H3, sample), api: apiPricing(H3, {unit_price:price})});
+
+    if (price === .05 && sample === terms) assert.equal(result.estimated_cost_usd, .48);
+    else assert.equal(result.block_reason, "PRICE_NOT_VERIFIABLE");
+    assert.equal(fs.existsSync(path.join(c.dir, "submission.claim")), false);
+  }
+});
+
 test("declared official Markdown archives and replays H3 standard and Nano 2K prices", async (t) => {
   for (const [model, apiBase, publicBase, effective, units, estimate] of [
     [H3, .0375, .05, .08, 6, .48], [NANO, .08, .08, .12, 1, .12],

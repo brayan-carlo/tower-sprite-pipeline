@@ -146,6 +146,13 @@ class ActionVideoWorkflowTests(unittest.TestCase):
         report["scale_anchors"] = [dict(name=name,notes="Same source dimension at matched phases of this fixture.")
                                    for name in SUBJECT["scale_anchors"]]
         observation = self.host.root / "final-observation.json"
+        info=workflow.inspect(derived["run_manifest"])
+        self.assertEqual(info["required_scale_anchors"], SUBJECT["scale_anchors"])
+        bad=dict(report, scale_anchors=[dict(item, name=f"wrong {i}") for i,item in enumerate(report["scale_anchors"])])
+        observation.write_bytes(managed.encoded(bad))
+        rejected=workflow.record_visual_review(derived["run_manifest"],observation)
+        self.assertEqual(rejected["missing_scale_anchors"],SUBJECT["scale_anchors"])
+        self.assertFalse(rejected["delivery_allowed"])
         observation.write_bytes(managed.encoded(report))
         reviewed = workflow.record_visual_review(derived["run_manifest"], observation)
         self.assertTrue(reviewed["delivery_allowed"], reviewed)

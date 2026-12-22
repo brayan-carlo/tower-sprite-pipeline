@@ -1,12 +1,46 @@
 # Tower Sprite Pipeline
 
-Turn a character PNG into a timed sprite sheet, a game map into a looping GIF with editable layers, or a turret into an animated Unity prefab. Direct wind and water, aim in eight directions, and keep moving parts behind the right foreground layers. Character clips have a shared FAL budget and frame-by-frame review. You can rebuild the examples locally.
+Design and animate a 3D character locally, turn a PNG or video into a timed 2D sprite sheet, or build a layered map and an animated turret for Unity. For new video, choose **Manus API v2** or **FAL**. The local 3D example runs without an account.
 
-[Español](README.es.md) · [Copyable prompts](#prompts-to-try-in-codex) · [Installation](docs/INSTALL.md) · [Examples](examples/README.md) · [Coverage](docs/STATUS.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md)
+[Español](README.es.md) · [3D design](#3d-character-design-and-animation) · [Manus](#animate-with-manus) · [Copyable prompts](#prompts-to-try-in-codex) · [Installation](docs/INSTALL.md) · [Examples](examples/README.md) · [Coverage](docs/STATUS.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md)
+
+## 3D character design and animation
+
+![The same 3D walk in eight directions. The orange shoulder stays on the character’s right.](examples/walk-3d.gif)
+
+One walk, eight camera angles, 16 poses per direction. Follow the orange shoulder through the turn. Each view renders the same body and motion, so equipment stays on its original side. [Build this example offline](examples/README.md#eight-direction-3d-walk).
+
+Design the silhouette, proportions, face and materials in a rest pose. Compare the fitted model from 16 angles before animating it. With a single drawing, hidden surfaces still need design work. The example includes a simple 3D figure and motion data. A detailed character needs a mesh fitted to its skeleton and a renderer for that mesh.
+
+```text
+Use $tower-sprite-pipeline to design a 3D humanoid from my references.
+Show the front, back and both profiles before animation. Keep the original colors.
+Then render the same walk in eight directions at one scale and pivot. Work locally.
+```
+
+[Modeling and turntable](references/humanoid-model-v2.md) · [Face and expression](references/humanoid-face-v21.md) · [Walk, punch, sword strike and kneeling death](references/humanoid-actions.md)
+
+## Animate with Manus
+
+Use a named API key profile to generate a clip without signing in to an embedded browser. You can also import a Manus MP4 with its original PNG and process it locally. [Configure a profile](docs/INSTALL.md#manus-api-v2) · [Generation, credit usage and MP4 import](references/manus-video.md)
+
+| Starting point | What happens | Cost control |
+| --- | --- | --- |
+| PNG and Manus API | Manus receives the prepared images and prompt. The skill retrieves the video and reviews the motion. | Variable credits require explicit approval for each generation. |
+| PNG and existing MP4 | Select poses, inspect the loop and remove the gray background locally with permission. | No new generation or API key. |
+| PNG and FAL | The existing FAL workflow checks pricing and tracks the authorized budget. | FAL has its own dollar cap. |
+
+Both video routes review identity, equipment, scale, contacts and timing. Center the torso horizontally while preserving vertical motion. Check the transparent sheet and the decoded GIF at game size before export.
+
+```text
+Use $tower-sprite-pipeline with my original PNG and existing Manus MP4.
+Choose eight poses for a left-facing run. Remove the gray background locally.
+Keep the torso centered in X, preserve the jump height and check the loop.
+```
 
 ## Prompts to try in Codex
 
-Paste a whole block into a Codex chat with the skill installed. For character prompts, attach a PNG of the character on its own. You can try the walks and hammer strike with the guardian from this repo. [Install the skill](docs/INSTALL.md#install-the-skill-in-codex) · [Guardian PNG](examples/quarry-guardian/source.png)
+Paste a whole block into a Codex chat with the skill installed. For PNG animation, attach an isolated character. You can try the walks and hammer strike with the guardian from this repo. [Install the skill](docs/INSTALL.md#install-the-skill-in-codex) · [Guardian PNG](examples/quarry-guardian/source.png)
 
 ### Plan or check prices before generating
 
@@ -183,7 +217,7 @@ In the CLI, pass both numeric options when overriding count and cadence. In Code
 2. Inspect the available video and the selected frames or opaque sheet before paid background removal. Resample an existing video if it already contains the missing contact or impact.
 3. Play the export at game size. Check the last-to-first contact for a loop, or preparation, a single impact and recovery for an attack. An appearance repair preserves the approved movement outside the edited area.
 
-Generating new motion through FAL requires current pricing and an authorized budget. Local planning, assembly and review can be run separately. [Setup and credentials](docs/INSTALL.md) · [Review workflow](references/lateral-action-review.md) · [Offline validation](docs/VALIDATION.md)
+Manus requires approval for variable credits. FAL requires current pricing and an authorized budget. Local planning, assembly and review can be run separately. [Setup and credentials](docs/INSTALL.md) · [Review workflow](references/lateral-action-review.md) · [Offline validation](docs/VALIDATION.md)
 
 New managed tasks default to a shared US$2 cap. Automatic motion selects a five-second source-conditioned video using the configured model preference and current account pricing. Review every adjacent selected pair before cleanup, and include the last-to-first pair for loops. Existing runs retain their recorded contract. [Model selection and continuity review](references/generic-sprite-sheet-workflow.md#model-selection-for-new-motion)
 

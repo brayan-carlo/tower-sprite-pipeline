@@ -120,6 +120,78 @@ class DirectionalWorkflowTests(unittest.TestCase):
             with self.subTest(wording=wording):
                 self.assertEqual(workflow.plan_request(wording)["state"], "NEEDS_INPUT")
 
+    def test_exact_single_punch_and_deliberate_sequences(self):
+        phrase="Ataque de ogro hacia la izquierda, un único puñetazo con ambos pies plantados"
+        rates={workflow.video_models.KLING_4:"0.157",workflow.video_models.KLING_3:"0.14",
+               workflow.video_models.KLING_26:"0.07",workflow.CLEANUP:"0.01"}
+        for text,count in [(phrase,1),(phrase+" Solo cotizá",1),(phrase.split(",")[0],1),
+                           ("Ataque hacia la izquierda y luego ataque hacia la derecha",2),
+                           ("Ataque hacia la izquierda y luego otro ataque hacia la izquierda",2),
+                           ("Ataque hacia la izquierda, un único puñetazo hacia la derecha",2),
+                           ("Ataque hacia la izquierda, luego un único puñetazo",2)]:
+            with self.subTest(text=text):
+                opts=dict(frames=10,frame_ms=150)
+                plan=workflow.plan_request(text,**opts)
+                self.assertEqual(len(plan['clips']),count,plan)
+                self.assertTrue(all(c['frame_ms']==150 and c['frames']==10 for c in plan['clips']))
+                if count==1:
+                    self.assertEqual(plan['clips'][0]['requested_action'],text)
+                quote=workflow.quote(dict(opts,request_text=text,max_cost_usd=4),
+                                     transport=lambda *_:dict(state='PRICED',rates=rates))
+                self.assertEqual(len(quote['clips']),count)
+                self.assertAlmostEqual(float(quote['total_estimate_usd']),.952*count)
+
+    def test_three_quarter_run_for_continuity_only(self):
+        for direction,view in [('izquierda','front_left'),('derecha','front_right')]:
+            phrase="Correr en tres cuartos de frente hacia la "+direction
+            opts=dict(strategy='continuity',frames=10,frame_ms=150)
+            plan=workflow.plan_request(phrase,**opts)
+            self.assertEqual(plan['profile'],'continuous_motion_v1')
+            self.assertEqual(plan['clips'][0]['orientation'],view)
+            params=dict(**opts,source=str(self.original),subject=SUBJECT)
+            natural,_=workflow._options(dict(params,request_text=phrase))
+            explicit,_=workflow._options(dict(params,action='run',orientation=view))
+            for field in ['action','orientation','loop','frames','frame_ms','motion_profile']:
+                self.assertEqual(natural['request'][field],explicit['request'][field])
+            for strategy in ('auto','sheet','video'):
+                self.assertEqual(workflow.plan_request(phrase,strategy=strategy)['state'],'NEEDS_INPUT')
+
+    def test_lateral_verified_guide_reaches_video_conditioning(self):
+        opts=self.target('walk','right',{'frames':8})
+        opts.update(action='walk',orientation='right',subject=SUBJECT)
+        opts['start_guide']=self.register(self.front,'front')
+        wrong=workflow.generate(opts,transport=self.host.transport)
+        self.assertEqual(wrong['block_reason'],'VIEW_GUIDE_SCOPE_MISMATCH')
+        self.assertFalse(self.host.calls())
+        foreign=self.root/'foreign.png'
+        with Image.open(self.original) as pic:
+            other=pic.convert('RGBA')
+            other.putpixel((1,1),(96,96,77,255))
+            other.save(foreign)
+        opts['start_guide']=guides.register(self.library,foreign,self.front,observations(foreign,self.front,'right'))
+        bad=workflow.generate(opts,transport=self.host.transport)
+        self.assertEqual(bad['block_reason'],'VIEW_GUIDE_TAMPERED')
+        self.assertFalse(self.host.calls())
+        opts['start_guide']=self.register(self.front,'right')
+        self.host.scene.update(pending=True)
+        response=workflow.generate(opts,transport=self.host.transport)
+        self.assertEqual(response['state'],'PENDING',response)
+        m=self.host.read(response)
+        self.assertEqual(m['request']['view_guides']['original_sha256'],sha_file(self.original))
+        self.assertEqual(m['attempts'][0]['prepared']['original_sha256'],sha_file(self.front))
+
+    def test_guide_storage_failure_retains_code_and_local_reuse(self):
+        from unittest.mock import patch
+        with patch.object(Path,'mkdir',side_effect=OSError(206,'long')):
+            with self.assertRaisesRegex(WorkflowError,'VIEW_GUIDE_PATH_TOO_LONG'):
+                self.register(self.front,'front')
+        receipt=self.register(self.front,'front')
+        data,inputs,missing=guides.resolve(self.original,dict(action='walk',orientation='front'),
+                                           dict(start_guide=receipt))
+        self.assertFalse(missing)
+        self.assertEqual(inputs['start'],self.front.read_bytes())
+        self.assertEqual(data['start']['sha256'],sha_file(self.front))
+
     def test_guide_checks_scale_grip_and_hash_before_reuse(self):
         for defect in ("scale", "equipment", "hash"):
             with self.subTest(defect=defect):
@@ -256,6 +328,52 @@ class DirectionalWorkflowTests(unittest.TestCase):
         self.assertEqual(cfg["input"]["aspect_ratio"], "1:1")
         self.assertFalse(result["delivery_allowed"])
 
+    def rejected(self, limit=2, cap=1):
+        opts=self.target('view_guide','front',{'frames':1,'guide_generation':'single_pose_v1'})
+        opts.update(action='view_guide',orientation='front',max_generation_attempts=limit,max_cost_usd=cap)
+        self.host.scene['primary']=str(self.front)
+        ready=workflow.generate(opts,transport=self.host.transport)
+        self.assertEqual(ready['state'],'GUIDE_IMAGE_READY',ready)
+        path=ready['run_manifest']
+        self.assertEqual(workflow.reject_guide(path,ready['guide_attempt'],'0'*64,'wrong angle',
+                                               guide_library=self.library)['block_reason'],'GUIDE_REJECTION_INVALID')
+        rejected=workflow.reject_guide(path,ready['guide_attempt'],ready['guide_sha256'],'wrong angle',
+                                        guide_library=self.library)
+        self.assertEqual(rejected['state'],'GUIDE_REJECTED',rejected)
+        with self.assertRaisesRegex(WorkflowError,'VIEW_GUIDE_REJECTED'):
+            self.register(self.front,'front')
+        self.assertEqual(workflow.resume(path,transport=self.host.transport)['state'],'GUIDE_REJECTED')
+        self.assertEqual(len(self.host.posts()),1)
+        return path,dict(rejected['guide_rejection'],plan='Point both feet and chest forward.'),opts
+
+    def test_guide_rejection_and_directed_retry(self):
+        path,fix,opts=self.rejected()
+        before=managed.ledger.inspect_task(opts['task_manifest'])
+        invalid=workflow.revise(path,'fix',correction=dict(fix,evidence='other'),transport=self.host.transport)
+        self.assertEqual(invalid['block_reason'],'TASK_CORRECTION_REQUIRED')
+        self.host.scene['primary']=str(self.host.primary)
+        result=workflow.revise(path,'fix',correction=fix,transport=self.host.transport)
+        self.assertEqual(result['state'],'GUIDE_IMAGE_READY',result)
+        self.assertNotEqual('guide:'+result['guide_sha256'],fix['defect'])
+        self.assertEqual(len(self.host.posts()),2)
+        after=managed.ledger.inspect_task(opts['task_manifest'])
+        for key,op in before['operations'].items():
+            self.assertEqual(after['operations'][key],op)
+        self.assertEqual(len(after['attempts']),2)
+        self.assertEqual(workflow.inspect(path)['state'],'GUIDE_IMAGE_READY')
+
+    def test_rejected_guide_exhausted_attempts(self):
+        path,fix,_=self.rejected(1)
+        result=workflow.revise(path,'fix',correction=fix,transport=self.host.transport)
+        self.assertEqual(result['block_reason'],'ATTEMPT_LIMIT_REACHED')
+        self.assertEqual(len(self.host.posts()),1)
+
+    def test_rejected_guide_exhausted_balance(self):
+        path,fix,_=self.rejected(2,.15)
+        result=workflow.revise(path,'fix',correction=fix,transport=self.host.transport)
+        self.assertEqual(result.get('block_reason'),'COST_CAP_EXCEEDED',result)
+        self.assertEqual(len(self.host.posts()),1)
+
     def test_concurrent_guide_opens_only_one_chargeable_run(self):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Event
@@ -324,4 +442,3 @@ class DirectionalWorkflowTests(unittest.TestCase):
         (Path(result["run_manifest"]).parent / "view-end.png").write_bytes(self.original.read_bytes())
         self.assertEqual(workflow.inspect(result["run_manifest"])["block_reason"], "VIEW_GUIDE_TAMPERED")
         self.assertEqual(len(self.host.posts()), 1)
-

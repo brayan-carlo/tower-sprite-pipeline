@@ -45,6 +45,34 @@ class NativeComponentsTests(unittest.TestCase):
         self.assertEqual(image.tobytes(), before)
         self.assertEqual(report, self.api().analyze_components(image.copy()))
 
+    def test_repeat_review_preserves_pixels_and_rechecks_digest_and_decisions(self):
+        from unittest.mock import patch
+        api = self.api()
+        image = self.fixture()
+        image.putpixel((11, 27), (45, 46, 47, 255))
+        report = api.analyze_components(image)
+        original = copy.deepcopy(report)
+        report['components'][0]['bbox'][0] = 0
+        with patch.object(api, '_analyze', wraps=api._analyze) as scan:
+            self.assertEqual(api.analyze_components(image.copy()), original)
+            self.reject('COMPONENT_REPORT_STALE', image, report, self.decisions(report))
+            self.reject('COMPONENT_DECISIONS_REQUIRED', image, original, [])
+            kept = api.apply_component_review(image, original, self.decisions(original))
+            self.assertEqual(kept.tobytes(), image.tobytes())
+            scan.assert_not_called()
+            removed = api.apply_component_review(image, original, self.decisions(original, 'remove_as_background'))
+            self.assertEqual(removed.getpixel((20, 8))[3], 0)
+            scan.assert_called_once()
+        for color in ((45, 46, 48, 255), (45, 46, 47, 0)):
+            image.putpixel((11, 27), color)
+            self.reject('COMPONENT_REPORT_STALE', image, original, self.decisions(original))
+
+    def test_same_bytes_in_different_canvas_do_not_share_components(self):
+        image = self.fixture()
+        report = self.api().analyze_components(image)
+        other = Image.frombytes('RGBA', (32, 128), image.tobytes())
+        self.reject('COMPONENT_REPORT_STALE', other, report, self.decisions(report))
+
     def test_every_secondary_is_flagged_including_isolated_faint_art(self):
         image = self.fixture()
         image.putpixel((55, 20), (10, 20, 30, 8))

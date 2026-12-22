@@ -127,7 +127,15 @@ def _targets(values):
     return result
 
 
-def _permit(state, kind):
+def permits_native(state, target_id):
+    return target_id in state['targets'] and (
+        'native_motion_construction' in state['authorization']['allowed_operations']
+        or target_id in state.get('local_grants', {}))
+
+
+def _permit(state, kind, target_id=None):
+    if kind == 'native_motion_construction' and permits_native(state, target_id):
+        return
     if kind not in OPERATION_KINDS or kind not in state['authorization']['allowed_operations']:
         _fail('OPERATION_NOT_AUTHORIZED')
 
@@ -209,6 +217,8 @@ def _view_strategy(action, start, end, original, model):
     if action == 'walk_turn':
         if not ((start in side and end in depth) or (start in depth and end in side)):
             _fail('TASK_POLICY_UNSUPPORTED')
+    elif action=='walk' and start in side and end is None:
+        pass  # A single explicitly registered side guide can condition this walk.
     elif (action not in ('walk', 'attack') or end is not None or
           start not in depth + ('front_left', 'front_right', 'back_left', 'back_right')):
         _fail('TASK_POLICY_UNSUPPORTED')
@@ -1089,6 +1099,9 @@ def _guard_review_correction(state, prior, correction):
             return
         if correction is None or correction['evidence'] != review['evidence']:
             _fail('TASK_CORRECTION_REQUIRED')
+    if any(d.startswith('guide:') for d in review['defects']) and (
+            not correction or correction['evidence'] != review['evidence']):
+        _fail('TASK_CORRECTION_REQUIRED')
     if correction is None or correction['defect'] not in review['defects']:
         _fail('TASK_CORRECTION_REQUIRED')
     if correction['plan'].casefold() == correction['defect'].casefold():
@@ -1696,6 +1709,18 @@ def _apply_core(state, kind, payload):
     if 'historical_import' in state and kind != 'import_task_history':
         if state['history_status'] == 'pending' or kind == 'import_reservations':
             _fail('TASK_HISTORY_REQUIRED')
+    if kind == 'authorize_native':
+        _keys(payload, ('task_id', 'authorization_sha256', 'target_id', 'operation', 'consent', 'evidence_ref'))
+        target = _text(payload['target_id'])
+        if (payload['consent'] is not True or payload['operation'] != 'native_motion_construction'
+                or payload['task_id'] != state['task_id'] or target not in state['targets']
+                or payload['authorization_sha256'] != state['authorization_sha256']):
+            _fail('OPERATION_NOT_AUTHORIZED')
+        grant = dict(payload, target_id=target, evidence_ref=_text(payload['evidence_ref']))
+        old = state.setdefault('local_grants', {}).setdefault(target, grant)
+        if old != grant:
+            _fail('TASK_LOCAL_GRANT_CONFLICT')
+        return grant
     if kind == 'increase_budget':
         _keys(payload, ('authorization',))
         authorization = _budget_increase(payload['authorization'])
@@ -1763,7 +1788,12 @@ def _apply_core(state, kind, payload):
                 _fail('TASK_STRATEGY_COLLISION')
         _history_guard(state, run['target_id'], descriptor)
         operation_kind = 'provider_animation' if descriptor['route'] in ('sheet', 'video', 'endpoint_cycle_v1', 'regional_video_inpaint_v1') else descriptor['route']
-        _permit(state, operation_kind)
+        _permit(state, operation_kind, run['target_id'])
+        for role in ('start', 'end'):
+            guide = descriptor.get('guide_inputs', {}).get(role)
+            if guide and any('guide:' + guide in item.get('review', {}).get('defects', [])
+                             for item in state['attempts'].values()):
+                _fail('VIEW_GUIDE_REJECTED')
         limit = payload['max_attempts']
         if type(limit) is not int or not 1 <= limit <= 3:
             _fail()
@@ -2359,6 +2389,11 @@ def inspect_task(task_manifest):
             if state['history_status'] == 'pending':
                 state.update(reserved_total_usd=None, available_estimate_usd=None)
         return state
+
+
+def authorize_native(task_manifest, authorization):
+    """Record verified consent for one existing target. Never authorize a paid operation."""
+    return _mutate(task_manifest, 'authorize_native', authorization)
 
 
 def increase_budget(task_manifest, authorization):

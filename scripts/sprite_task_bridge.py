@@ -517,7 +517,7 @@ def _receipt(context, message):
                 try:public_text = archived.decode('utf-8')
                 except UnicodeError:_fail('PRICE_RECEIPT_INVALID')
                 rate = _decimal(selected['resolution_multiplier' if nano else 'effective_unit_price_usd'])
-                if (public_base, rate) != _markdown_public_rates(public_text, model, retrieved.date()):
+                if (public_base, rate) != _markdown_public_rates(public_text, model, retrieved.date(), account_base):
                     _fail('PRICE_RECEIPT_INVALID')
                 if video and account_base > public_base:_fail('PRICE_RECEIPT_INVALID')
             if nano and public_base != account_base:

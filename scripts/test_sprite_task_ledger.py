@@ -139,6 +139,32 @@ class LedgerTests(unittest.TestCase):
             func(*args, **kwargs)
         self.assertEqual(code, context.exception.code)
 
+    def test_local_consent_is_scoped_idempotent_and_replayed(self):
+        self.manifest = self.create(allowed=['provider_animation'])
+        self.prepare()
+        self.reserve()
+        ledger.record_review(self.manifest, 'r1', 'a1', 'reject', ['bad step'], 'example')
+        self.run_bind('r2', 'golem')
+        self.run_bind('r3')
+        old = ledger.inspect_task(self.manifest)
+        local = self.descriptor('native_motion_construction')
+        self.blocked('OPERATION_NOT_AUTHORIZED', self.attempt, 'r3', 'x', local)
+        grant = dict(task_id=old['task_id'], authorization_sha256=old['authorization_sha256'], target_id='wolf',
+                     operation='native_motion_construction', consent=True, evidence_ref='user:message:10')
+        for bad in (dict(consent=False),dict(operation='alpha_edge_cleanup'),dict(target_id='other'),
+                    dict(authorization_sha256=Q),dict(task_id='other')):
+            self.blocked('OPERATION_NOT_AUTHORIZED', ledger.authorize_native, self.manifest, grant | bad)
+        self.blocked('TASK_SCHEMA_INVALID', ledger.authorize_native, self.manifest, grant | dict(evidence_ref=' '))
+        for _ in range(2):
+            self.assertEqual(ledger.authorize_native(self.manifest, grant), grant)
+        new = ledger.inspect_task(self.manifest)
+        self.assertEqual(new.pop('sequence'), old.pop('sequence') + 1)
+        self.assertEqual(new.pop('local_grants'), {'wolf':grant})
+        self.assertEqual(new, old)
+        self.blocked('OPERATION_NOT_AUTHORIZED', self.attempt, 'r2', 'x', local)
+        self.attempt('r3', 'x', local)
+        self.assertEqual(ledger.inspect_task(self.manifest)['available_estimate_usd'], old['available_estimate_usd'])
+
     def test_missing_module_is_real_red(self):
         self.assertEqual('0', ledger.inspect_task(self.manifest)['reserved_total_usd'])
 

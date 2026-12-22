@@ -1,0 +1,84 @@
+{
+  "version": 2,
+  "name": "Ogro",
+  "appearance": {
+    "features": "Ceño rocoso, mirada ámbar hundida, barba negra corta, dedos macizos y un brazal de borde bronce en el brazo derecho.",
+    "surface": "Piel gris cálida, manchas de roca claras y sombra de carbón. Cuero tabaco con pliegues, remaches puntuales y filete oscuro de uno a dos píxeles.",
+    "anchors": "El dibujo mide 242 × 399 px. El centro del sello está cerca de (49, 172) y la punta del mentón queda sobre la banda del hombro izquierdo."
+  },
+  "inputs": {
+    "image": ["referencias/Ogro.png","9442524d42df892f6e2584d8e23099732079393cd183ec639bcf66fa644b241a"],
+    "mesh": ["fuente/modelo.npz","900850da52cf6ac818842639b5cd441ffbdaae1a6eacd5d9455cfa23ce4273a2"],
+    "walk": ["fuente/marcha-v12.npz","681b8d6ed36aab83a07d3de13d82b78e07a8315c1186d63b8e62c73072e3d609"],
+    "punch": ["fuente/ataque.npz","afe41a9da2a36adf85feab8422e60fc3a9c654891d7d898c00f52cb1e0336f94"]
+  },
+  "camera": {"azimuth":-34,"elevation":5.5,"density":1.49,"origin":[120,371],"size":[320,432],"pivot":[151,396],
+    "occluders":[
+      {"labels":["Barba","Mandibula","Labio","Mechon 4","Mechon 5"],"box":[177,63,242,112]},
+      {"labels":["Biceps izquierdo","Deltoides izquierdo"],"box":[150,60,199,160]},
+      {"labels":["Biceps izquierdo"],"box":[170,150,230,180]}
+    ]},
+  "game": {"elevation":26,"density":0.625,"size":192,"pivot":[96,154],"border":2},
+  "regions": {"cabeza":[118,8,188,107],"brazal":[19,138,84,208],"tronco":[90,102,159,162],"piernas":[22,280,230,399],"botas":[38,340,229,389]},
+  "samples": {"walk":[1,16,32,47],"punch":[26,44,47,79]},
+  "game_samples":{"walk":[1,32],"punch":[44,47]},
+  "minimum_iou": {"global":0.93,"piernas":0.83,"botas":0.82},
+  "parts": {
+    "skin":["Torso","Pectoral","Cuello","Abdomen","Deltoides","Biceps","Puno","Pulgar","Dedo R","Dedo L","Muslo","Pantorrilla","Rotula"],
+    "eye":["Iris","Cuenca"],
+    "face":["Craneo","Oreja","Arco","Mandibula","Nariz","Labio"],
+    "beard":["Barba","Mechon"],
+    "brass":["Sello","Tacha","Pasador","Remache","Cierre","Hebilla"],
+    "cuff":["Brazal","Placa"],
+    "hide":["Fleco","Piel","Banda","Manto"],
+    "rag":["Faldon","Tiras"],
+    "belt":["Cinturon"],
+    "boot":["Bota","Dedo del pie","Puntera","Correa","Tobillera"]
+  },
+  "sculpt": "ogre-v2",
+  "geometry": {
+    "bands":[
+      {"prefix":["Torso"],"curve":[[33,103,119,112,121],[38,84,133,99,133],[49,66,159,82,159],[67,56,181,59,181],[85,53,187,53,187]]},
+      {"prefix":["Deltoides derecho"],"curve":[[51,76,86,80,87],[70,49,109,52,109],[94,42,107,43,107],[112,50,89,50,89]]},
+      {"prefix":["Craneo"],"curve":[[11,148,157,149,156],[15,137,168,142,166],[22,132,175,132,175]]},
+      {"prefix":["Rotula R","Pantorrilla R"],"curve":[[275,64,108,64,109],[300,62,109,57,114],[314,58,102,55,111],[326,55,99,54,99],[345,55,99,55,99]]},
+      {"prefix":["Pantorrilla L","Rotula L"],"curve":[[275,151,194,152,195],[300,146,194,147,194],[317,143,187,141,192],[329,143,186,144,189],[345,144,184,144,184]]},
+      {"prefix":["Tobillera L"],"curve":[[309,150,184,150,184],[325,136,190,144,193],[334,140,190,141,192],[345,144,180,144,180]]},
+      {"prefix":["Tiras traseras 0","Tiras traseras 1","Tiras cortadas 1","Tiras cortadas 3"],"curve":[[245,35,60,35,60],[284,32,54,37,57],[305,37,53,42,57],[316,42,42.5,45,45.5]]}
+    ],
+    "footprints":[
+      {"side":"R","toward":[[-13,-1],[-4,-2],[5,-4],[20,-6],[34,-6]],"width":1.016},
+      {"side":"L","toward":[[-13,0],[-1,1],[9,0.5],[21,1.3],[34,2.9]],"width":0.99}
+    ],
+    "back":{"label":"Torso","center":185,"half_width":41,"relief":4.5},
+    "mantle":{"bone":"clavicle.L","body":"chest","secondary":"manto"}
+  },
+  "rigid":["Craneo","Mandibula","Placa derecha","Hebilla","Brazal derecho","Puno R","Puno L"],
+  "required_bones":["head","pelvis","chest","foot.R","foot.L","forearm.R","forearm.L","hand.R","hand.L"],
+  "clearance": {
+    "parts": {
+      "puño D": ["Puno R","Dedo R","Pulgar R"],
+      "puño I": ["Puno L","Dedo L","Pulgar L"],
+      "brazo D": ["Deltoides derecho","Biceps derecho","Biceps exterior"],
+      "brazo I": ["Deltoides izquierdo","Biceps izquierdo"],
+      "brazal D": ["Brazal derecho","Placa derecha","Sello de bronce","Tacha"],
+      "brazal I": ["Brazal izquierdo","Sello izquierdo"],
+      "cinturón": ["Cinturon","Hebilla","Cierre","Remache"],
+      "barba": ["Barba","Mechon"],
+      "cráneo": ["Craneo","Oreja","Mandibula","Nariz","Arco","Labio","Iris","Cuenca"],
+      "tronco": ["Torso","Pectoral","Abdomen","Cuello"],
+      "tiras": ["Tiras","Faldon","Pasador"],
+      "manto": ["Piel al hombro","Banda","Fleco","Manto"],
+      "pierna D": ["Muslo derecho","Pantorrilla R","Rotula R","Tobillera R","Bota R","Correa R","Puntera R","Dedo del pie 0 R","Dedo del pie 1 R","Dedo del pie 2 R","Dedo del pie 3 R"],
+      "pierna I": ["Muslo izquierdo","Pantorrilla L","Rotula L","Tobillera L","Bota L","Correa L","Puntera L","Dedo del pie 0 L","Dedo del pie 1 L","Dedo del pie 2 L","Dedo del pie 3 L"]
+    },
+    "pairs": {
+      "puño D": ["cinturón","barba","cráneo","tronco","pierna D","pierna I","tiras","manto","brazo D","puño I"],
+      "brazal D": ["cinturón","barba","cráneo","tronco","pierna D","pierna I","tiras","manto","brazal I"],
+      "puño I": ["cinturón","barba","cráneo","tronco","pierna D","pierna I","tiras","manto","brazo I"],
+      "brazal I": ["cinturón","barba","cráneo","tronco","pierna D","pierna I","tiras","manto"],
+      "pierna D": ["pierna I"]
+    }
+  },
+  "blender":{"object":"Ogro | Modelo","group":"Pieza","main_uv":"Dibujo","secondary_uv":"Retorno"}
+}

@@ -836,6 +836,38 @@ function utcPriceDate(value, fallbackYear) {
   return stamp;
 }
 
+function undatedH3Pricing(terms) {
+  const amount = "\\$((?:0|[1-9][0-9]{0,7})(?:\\.[0-9]{1,16})?)";
+  const prefix = "^Billing is calculated per second of (?:video generated|output video)\\. ";
+
+  const tables = [
+    "(?:Video costs |Rates are )?@ per second at 480p, @ per second at 768p, and @ per second at 1080p",
+    "(?:Rates are |Standard rates are )?@ at 480p, @ at 768p, and @ at 1080p per second",
+    "(?:Standard rates are |Rates are |Video costs )@, @, and @ per second at 480p, 768p, and 1080p, respectively",
+  ];
+
+  const examples = [
+    "\\. For example, ([1-9][0-9]{0,3}) seconds of video at 768p costs @\\.$",
+    "(?:, so a|\\. For example, a) ([1-9][0-9]{0,3})-second (?:768p (?:clip|video)|video at 768p) costs @\\.$",
+  ];
+
+  for (const table of tables) for (const sample of examples) {
+    const match = new RegExp(prefix + (table + sample).replaceAll("@", () => amount)).exec(terms);
+
+    if (!match) continue;
+    const [, low, mid, full, seconds, cost] = match;
+    const base = exactNumericDecimal(low), high = exactNumericDecimal(mid);
+
+    if (high < base || exactNumericDecimal(full) < high || decimalProduct(mid, seconds) !== normalizedDecimal(cost)) {
+      throw failure("PRICE_NOT_VERIFIABLE");
+    }
+
+    return {base, baseDecimal: normalizedDecimal(low), high, highDecimal: normalizedDecimal(mid), exactBase: true};
+  }
+
+  return null;
+}
+
 function markdownPublicPricing(text, model, retrievedAt) {
   const {terms, inputSchema} = markdownPricingSections(text, model);
   if (model === NANO) {
@@ -849,6 +881,10 @@ function markdownPublicPricing(text, model, retrievedAt) {
     return {base: exactNumericDecimal(rates.base), baseDecimal: normalizedDecimal(rates.base),
       multiplier: exactNumericDecimal(rates.multiplier), multiplierDecimal: normalizedDecimal(rates.multiplier)};
   }
+
+  const undated = undatedH3Pricing(terms);
+
+  if (undated) return undated;
   const rates = H3_MARKDOWN_TERMS.exec(terms)?.groups;
   if (!rates) throw failure("PRICE_NOT_VERIFIABLE");
   const start = utcPriceDate(rates.start);
@@ -886,7 +922,8 @@ function publicPriceSelection(model, url, body, api, retrievedAt) {
       effective: url === canonicalUrl ? money(parsed.base * parsed.multiplier) : exactNumericDecimal(effectiveDecimal), effectiveDecimal};
   }
   // The dated terminal standard rate bounds this resolution even when the account API base is lower.
-  if (url === canonicalUrl ? parsed.baseDecimal !== api.unitPriceDecimal : api.unitPrice > parsed.base) throw failure("PRICE_NOT_VERIFIABLE");
+
+  if ((url === canonicalUrl || parsed.exactBase) ? parsed.baseDecimal !== api.unitPriceDecimal : api.unitPrice > parsed.base) throw failure("PRICE_NOT_VERIFIABLE");
   return {selected: {base_unit_price_usd: parsed.base, resolution: "768P", effective_unit_price_usd: parsed.high},
     effective: url === canonicalUrl ? money(parsed.high) : parsed.high, effectiveDecimal: parsed.highDecimal};
 }

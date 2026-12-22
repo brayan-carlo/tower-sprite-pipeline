@@ -8,10 +8,27 @@ Isolated faint regions are diagnosed too; transparent RGB is never modified.
 No classification of anatomy/accessories or automatic deletion is performed.
 """
 from array import array
+from collections import OrderedDict
+from copy import deepcopy
 import hashlib
+from threading import Lock
 
 from PIL import Image
 from sheet_workflow_state import WorkflowError
+
+
+# Native review and alignment recheck the same eight frames multiple times.
+# Keep only small diagnostic reports in memory, never masks or review decisions.
+_reports = OrderedDict()
+_reports_lock = Lock()
+
+
+def _pixel_digest(image):
+    digest = hashlib.sha256()
+    digest.update(image.width.to_bytes(4, 'big'))
+    digest.update(image.height.to_bytes(4, 'big'))
+    digest.update(image.tobytes())
+    return digest.hexdigest()
 
 
 def _validate_image(image):
@@ -94,7 +111,7 @@ def _analyze(image):
                            'visible_pixels': region['visible_pixels'],
                            'shared_halo_pixels': region['shared_halo_pixels'],
                            'primary': index == primary, 'requires_review': index != primary})
-    digest = hashlib.sha256(width.to_bytes(4, 'big') + height.to_bytes(4, 'big') + image.tobytes()).hexdigest()
+    digest = _pixel_digest(image)
     report = {'schema': 'native_components_v1', 'image_pixel_sha256': digest,
               'size': [width, height], 'connectivity': 8, 'core_alpha_threshold': 16,
               'halo_policy': 'unique_core_only_shared_halo_blocks_removal',
@@ -109,17 +126,34 @@ def analyze_components(image):
     Primary means greatest visible core area, with stable scan-order tie breaks;
     it is a conservative protected region, not anatomical recognition.
     """
-    return _analyze(image)[0]
+    _validate_image(image)
+    digest = _pixel_digest(image)
+    with _reports_lock:
+        if digest in _reports:
+            _reports.move_to_end(digest)
+            return deepcopy(_reports[digest])
+    report = _analyze(image)[0]
+    if len(report['components']) <= 64 and report['image_pixel_sha256'] == digest:
+        with _reports_lock:
+            _reports[digest] = deepcopy(report)
+            if len(_reports) > 24:
+                _reports.popitem(last=False)
+    return report
 
 
 def apply_component_review(image, report, decisions):
     """Return an RGBA copy after validating every secondary decision.
 
     decisions is a list of {id, decision, notes}; notes must contain at least
-    ten non-padding characters. Recompute reports/masks, so altered reports or
-    image bytes cannot retarget an earlier decision to different artwork.
+    ten non-padding characters. Recheck image bytes and decisions each time.
+    Removing pixels always requires freshly computed masks.
     """
-    current, regions = _analyze(image)
+    removing = isinstance(decisions, list) and any(
+        isinstance(d, dict) and d.get('decision') == 'remove_as_background' for d in decisions)
+    if removing:
+        current, regions = _analyze(image)
+    else:
+        current, regions = analyze_components(image), ()
     if report != current:
         raise WorkflowError('COMPONENT_REPORT_STALE')
     if not isinstance(decisions, list):

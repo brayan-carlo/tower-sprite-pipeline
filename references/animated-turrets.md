@@ -160,3 +160,20 @@ python -B scripts/turret_workflow.py review-occlusion revision/carillon
 ```
 
 Situá `box` donde el contorno móvil efectivamente entra detrás del pilar y `window` donde vuelve a verse. El control recompone la escena con y sin esa pista sobre claro y oscuro. Por defecto muestrea las cuatro fases. Si el cruce del equipo exterior se ve sólo en poses concretas, indicá una pose de cruce y otra de paso libre en `poses`. Cada entrada identifica `direction`, `phase` y `frame` contado desde 1. Registrá los dos órdenes del Carillón por separado. Una prueba debe poner la jamba delante de la campana y otra debe poner el diapasón delante de la jamba. La demo y la exportación para Unity comprueban los cruces declarados. Volvé a mirar los GIF decodificados en los extremos del arco para detectar un píxel de halo o una sujeción que titila al cuantizar la paleta.
+
+## Apoyo del ocupante y revisión de piezas
+
+Antes de generar vistas, marcá las dos botas y el piso sobre el maestro. Rechazá un torso cortado por la línea del suelo. Si un parapeto tapa una pierna, anotá el contorno exacto y comprobá que el muro delantero esté por delante de ella. Al agrandar el lienzo, sumá al pivote de la base el desplazamiento del dibujo. Superponé antes y después en el mapa a escala de juego. `turret_detail_review.check_support` comprueba dos observaciones y un desvío máximo de medio píxel. La lectura del dibujo corresponde al revisor.
+
+Usá un estudio externo con `scripts/turret_detail_review.py controles.json --crops NUEVA` o agregá `--details controles.json --crops NUEVA` a `turret_workflow.py review-articulation` para cotejar además el PNG con la pose ya horneada. En este segundo caso cada entrada lleva `binding` con vista, fase e índice desde cero. Las rutas son relativas al estudio. Declarar los controles es opcional.
+
+```json
+{"poses":[{"pose":13,"binding":{"view":"e","phase":"release","index":0},"layer":"mecanismo.png","loaded":false,
+"rigid":{"master":"cruz.png","matrix":[1,0,0,1,0,0],"points":{"mano1":[22,32,3],"mano2":[42,32,3],"norte":[32,10,3],"sur":[32,54,3],"este":[54,32,3],"oeste":[10,32,3]},"tolerance":1,"visible":"visibilidad.png"},
+"overlap":{"box":[8,4,11,11],"min_alpha":250,"layers":["abrazadera.png"]},
+"glove":{"box":[10,3,14,11],"r_gt":145,"r_minus_b_gt":49,"a_gt":128}}]}
+```
+
+- Tomá del buje la matriz directa de PlanarView en orden a, b, c, d, tx, ty. Usá radios de muestreo en destino. La referencia usa bicúbico a 2× y reducción Lanczos. La máscara L binaria blanca identifica zonas observables. Una zona tapada queda sin medir. Revisá por pose, agarre y extremo el error RGB medio de 0 a 255 y la pérdida de cobertura. Elegí la tolerancia según la iluminación real.
+- Para el encastre, medí la unión RGBA previa al fondo en una caja interior declarada opaca. Revisá el primer hueco y extendé la pieza bajo la abrazadera. La caja excluye sus bordes derecho e inferior.
+- Conservá máscaras separadas para el puño cargado y vacío. En la suelta compará las muestras candidatas en el recorte a 6× con la cuerda, hebilla y piel. Ajustá los límites al equipo. Un color compatible es un aviso y exige inspección.

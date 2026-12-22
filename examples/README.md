@@ -47,3 +47,20 @@ python -B scripts/generic_sprite_workflow.py plan --request "correr de manera sa
 ```
 
 In Codex, attach your PNG and state the action, direction and timing in your message. On the CLI, the two numeric flags above override the defaults. See the [installation and usage guide](../docs/INSTALL.md) for provider-backed work.
+
+## Eight-direction 3D walk
+
+![Eight simultaneous views of a walking articulated figure](walk-3d.gif)
+
+From the repository root with NumPy and Pillow installed, use a new output path for each run.
+
+```shell
+python -B scripts/humanoid_actions.py walk walk.npz --profile assets/examples/humanoid-3d/guerrero-v31.json
+python -B examples/walk_3d.py walk.npz walk-sheets
+```
+
+The first command writes 62 samples at 60 Hz. The second renders a simple articulated figure with an orthographic camera and a depth buffer. It writes eight transparent PNG sheets, eight JSON timing files and a combined `walk.gif` preview. The ground markers appear only in the preview. Use the JSON ticks in a game to retain the original clock. GIFs have a coarser time base.
+
+Read the preview from left to right. The first row shows south, southwest, west and northwest. The second shows north, northeast, east and southeast. The Spanish direction codes use O for west. Check the orange right shoulder in front and rear views, then compare the two heel strikes in `walk-SO.json` at ticks 0 and 31.
+
+The [example renderer](walk_3d.py) uses the [sheet exporter](../scripts/humanoid_sheets.py) with 16 samples per view. A custom renderer must accept the same camera, scale and pivot. The public walk driver derives from [Quaternius Animated Human, CC0](../assets/examples/humanoid-3d/License.txt). The figure is original example geometry. It is separate from the four reviewed art deliveries above.

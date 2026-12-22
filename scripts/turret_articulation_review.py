@@ -101,7 +101,7 @@ def _measure_joint(package, model, mark, sequences, scale):
     return best
 
 
-def review_articulation(directory, game_scale=.4, *, package=None):
+def review_articulation(directory, game_scale=.4, *, package=None, details=None, crops=None):
     if not math.isfinite(game_scale) or game_scale <= 0:
         raise ValueError("La escala de la inspección debe ser positiva")
     folder = Path(directory).resolve()
@@ -146,8 +146,14 @@ def review_articulation(directory, game_scale=.4, *, package=None):
     visible = sorted({row["part"] for row in measurements if row["part"] != "core" and _visible(row)})
     if not visible:
         failures.append("Falta una articulación visible entre la pieza móvil y su soporte")
-    return dict(turret=spec["id"], scale=game_scale, verified_poses=count, fixed_references=fixed,
-                observations=measurements, visible_articulated_parts=visible, failures=failures, passed=not failures)
+    result = dict(turret=spec["id"], scale=game_scale, verified_poses=count, fixed_references=fixed,
+                  observations=measurements, visible_articulated_parts=visible, failures=failures)
+    if details:
+        from turret_detail_review import review_details
+        result["details"] = review_details(details, crops, package)
+        failures.extend(result["details"]["failures"])
+    result["passed"] = not failures
+    return result
 
 
 def require_authored_articulation(package, scale):

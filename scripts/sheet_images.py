@@ -397,7 +397,11 @@ def _png_bytes(image: Image.Image) -> bytes:
     return output.getvalue()
 
 
-def _gif_bytes(frames: list[Image.Image], frame_ms: int, loop: bool, *, binary_alpha: bool = False, alpha_threshold: int = 128, palette_strategy: str = "median_cut") -> bytes:
+def _gif_bytes(frames: list[Image.Image], frame_ms: int, loop: bool, *, binary_alpha: bool = False,
+               alpha_threshold: int = 128, palette_strategy: str = "median_cut", delays_ms=None) -> bytes:
+    if delays_ms is not None and (len(delays_ms)!=len(frames) or
+            any(type(t) is not int or not 10<=t<=655350 or t%10 for t in delays_ms)):
+        raise ValueError("GIF needs one positive delay in centiseconds per pose")
     # Keep the legacy default for native manifests whose verifier compares
     # previously encoded bytes. New v3 outputs explicitly use binary opacity.
     if palette_strategy not in ("median_cut", "max_coverage"):
@@ -440,7 +444,7 @@ def _gif_bytes(frames: list[Image.Image], frame_ms: int, loop: bool, *, binary_a
         "format": "GIF",
         "save_all": True,
         "append_images": frames[1:],
-        "duration": [frame_ms] * len(frames),
+        "duration": list(delays_ms) if delays_ms is not None else [frame_ms] * len(frames),
         "disposal": 2,
         "optimize": False,
     }
@@ -448,7 +452,20 @@ def _gif_bytes(frames: list[Image.Image], frame_ms: int, loop: bool, *, binary_a
         save_options.update(transparency=255, background=255)
     if loop:
         save_options["loop"] = 0
-    frames[0].save(output, **save_options)
+    if binary_alpha and delays_ms is not None and any(
+            a.tobytes()==b.tobytes() for a,b in zip(frames,frames[1:])):
+        # Pillow merges holds. Diagnostic timing needs one image for each source pose.
+        from PIL import GifImagePlugin
+        meta=dict(background=255,transparency=255)
+        if loop:
+            meta["loop"]=0
+        header,_=GifImagePlugin.getheader(frames[0].copy(),info=meta)
+        output.writelines(header)
+        for frame,duration in zip(frames,delays_ms):
+            output.writelines(GifImagePlugin.getdata(frame,duration=duration,transparency=255,disposal=2))
+        output.write(b";")
+    else:
+        frames[0].save(output, **save_options)
     return output.getvalue()
 
 

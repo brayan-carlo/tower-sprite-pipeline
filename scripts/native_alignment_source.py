@@ -24,7 +24,7 @@ def task_ref(task_manifest, request, source_sha256, target_id=None):
     if not task_manifest:raise WorkflowError('TASK_CONTEXT_REQUIRED')
     task=ledger.inspect_task(task_manifest)
     target=generic._target(task,request,source_sha256,target_id)
-    if 'native_motion_construction' not in task['authorization']['allowed_operations']:
+    if not ledger.permits_native(task,target['target_id']):
         raise WorkflowError('OPERATION_NOT_AUTHORIZED')
     ledger.check_history_context(task['task_manifest'],target['target_id'],dict(route='native_motion_construction',
         model=request['profile'],conditioning='local',inputs=[dict(role='source',sha256=source_sha256)]))
@@ -67,7 +67,7 @@ def native_task_state(path,m,*,recover=False):
             or (path.parent/'scope.sha256').read_text().strip()!=scope_sha(scope)):
         raise WorkflowError('TASK_SCOPE_MISMATCH')
     task=generic._task_state(path,{**m,'authorization_scope_sha256':m['scope_sha256']},recover_bind=recover)
-    if 'native_motion_construction' not in task['authorization']['allowed_operations']:
+    if not ledger.permits_native(task,m['request']['task_ref']['target_id']):
         raise WorkflowError('OPERATION_NOT_AUTHORIZED')
     limit=m['request'].get('task_max_attempts',m['request'].get('max_attempts'))
     if type(limit) is not int or not 1<=limit<=3:raise WorkflowError('ATTEMPT_LIMIT_INVALID')

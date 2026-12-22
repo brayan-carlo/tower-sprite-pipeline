@@ -105,6 +105,21 @@ def _ground_same_canvas(image: Image.Image) -> Image.Image:
     return grounded
 
 
+def alpha_measurements(image):
+    alpha=image.convert('RGBA').getchannel('A')
+    hist=alpha.histogram()
+    rows=[]
+    for threshold in (1,16,64,128,192):
+        box=alpha.point(lambda a:255 if a>=threshold else 0).getbbox()
+        rows.append(dict(threshold=threshold,bbox=list(box) if box else None,area=sum(hist[threshold:])))
+    base=rows[0]['bbox']
+    unit=max(2,round(max(image.size)*.01))
+    discrepancy=any(r['bbox']!=base and (r['bbox'] is None or
+                    max(abs(a-b) for a,b in zip(base,r['bbox']))>=unit) for r in rows[1:])
+    return dict(thresholds=rows,warning='RESIDUAL_ALPHA_BOUNDS' if discrepancy else None,
+                advisory=True)
+
+
 def normalize_source(
     path: Path,
     output_size: Optional[tuple[int, int]],
@@ -128,6 +143,7 @@ def normalize_source(
     except Exception as exc:
         raise _blocked("INPUT_NOT_PNG") from exc
 
+    original_alpha = alpha_measurements(image)
     normalized, bg_report = recover_exact_uniform_border(image)
     if output_size is not None:
         if len(output_size) != 2 or output_size[0] <= 0 or output_size[1] <= 0:
@@ -160,6 +176,7 @@ def normalize_source(
     bbox = normalized.getchannel("A").getbbox()
     report = {
         "source_sha256": source_hash,
+        "alpha_review": original_alpha,
         "source_mode": source_mode,
         "source_size": [source_size[0], source_size[1]],
         "background_action": bg_report["background_action"],

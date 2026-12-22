@@ -1,0 +1,36 @@
+{
+  "body": {
+    "thigh": 46,
+    "shin": 44,
+    "hip": 10,
+    "ankle": 8.4,
+    "heel": 6.4,
+    "ball": 11,
+    "toe": 7,
+    "sacrum": 6.5,
+    "waist": 4.5,
+    "chest": 40,
+    "neck_forward": 3,
+    "head_forward": 9,
+    "neck": 9,
+    "sternum": 3,
+    "shoulder_height": 36.7,
+    "clavicle": 20,
+    "arm": 26.6,
+    "forearm": 24.8
+  },
+  "gait": {
+    "left_load": 0.86,
+    "right_load": 0.42,
+    "right_clearance": 4.2,
+    "transfer": 1,
+    "recovery": 1,
+    "front_reach": 1.0,
+    "knee_min": 8,
+    "knee_max": 125,
+    "elbow_min": 6,
+    "elbow_max": 140,
+    "arms": "source",
+    "coordination": "preserve"
+  }
+}

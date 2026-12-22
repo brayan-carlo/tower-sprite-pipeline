@@ -1,5 +1,9 @@
 # Publication scope and provenance
 
+The December 22 update adds local 3D humanoid design, motion and sprite export, Manus API v2 and offline MP4 import. It includes example body profiles, numerical motion data, the [eight-view demonstration](../examples/README.md#eight-direction-3d-walk) and offline tests. It also carries forward guide reuse, native motion checks, map and turret review and Unity handoff improvements. Private character scenes, QA art, credentials, usage records and service responses stay outside the public distribution.
+
+The example walk uses the [Quaternius CC0 reference](../assets/examples/humanoid-3d/License.txt). The procedural figure and example renderer are part of this project. The detailed ogre and warrior mesh packages are external to the repository. Their example profiles describe inputs needed for adaptation.
+
 The December 20 update adds inspection and repair of removable map layers. The public example uses the lunar outpost and a clean terrain reference. Tests use synthetic sprites and staged Unity metadata. Project-specific repair kits and game exports stay with their owners.
 
 The December 13 update includes recovery and budget checks, read-only pricing, view planning, source observations, approved artifact verification, GIF checks, map visibility and Unity depth ordering. The root of the checkout is the skill directory. Synthetic test inputs stay separate from private review evidence.
@@ -16,7 +20,7 @@ Additional development art, diagnostic images, provider responses, credentials, 
 
 ## Source inventory
 
-The [snapshot](source-snapshot.json) records SHA-256 hashes for the shipped skill files and gallery. Text hashes use LF line endings. Image hashes cover the exact published bytes. The manifest lists public documentation and test-harness adaptations relative to the installed skill. The reliability corrections match the reviewed installed source; existing public gallery links, optional-fixture handling and formatting adaptations are retained.
+The [snapshot](source-snapshot.json) records SHA-256 hashes for the shipped skill files and gallery. Text hashes use LF line endings. Image hashes cover the exact published bytes. The manifest lists public documentation and test-harness adaptations relative to the installed skill. The distribution preserves public gallery links, optional fixture handling and formatting adjustments.
 
 The public documentation links to the redistributable gallery in place of private visual references. Portable tests can discover local tools and report optional external evidence as skipped. Historical tests that explicitly require an original project asset need that asset. [Tests and limits](VALIDATION.md)
 

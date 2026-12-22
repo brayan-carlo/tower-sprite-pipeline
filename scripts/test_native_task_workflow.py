@@ -97,6 +97,22 @@ class NativeTaskTests(unittest.TestCase):
         path=self.root/'child-review.json';write(path,report)
         return generic.record_visual_review(result['run_manifest'],path)
 
+    def test_only_scoped_native_consent_can_open_the_existing_target(self):
+        self.context=task_options(self.root,self.recipe.parent/'source.png',allowed=['provider_animation'])
+        with self.assertRaisesRegex(WorkflowError,'OPERATION_NOT_AUTHORIZED'):
+            self.build()
+        old=self.state()
+        ledger.authorize_native(self.context['task_manifest'],dict(task_id=old['task_id'],
+            authorization_sha256=old['authorization_sha256'],target_id='character',
+            consent=True,operation='native_motion_construction',evidence_ref='test-only consent'))
+        accepted=self.parent()
+        self.assertEqual(accepted['state'],'READY_FOR_ALIGNMENT')
+        self.assertFalse(accepted['delivery_allowed'])
+        self.assertEqual(self.derive(accepted)['block_reason'],'OPERATION_NOT_AUTHORIZED')
+        after=self.state()
+        for key in ('authorization','authorization_sha256','operations','available_estimate_usd'):
+            self.assertEqual(after[key],old[key])
+
     def test_public_context_and_permission_are_required_before_render(self):
         with self.assertRaisesRegex(WorkflowError,'TASK_CONTEXT_REQUIRED'):
             articulated.build(self.recipe,self.geometry,self.root/'missing')

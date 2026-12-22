@@ -59,3 +59,25 @@ Para comprobar la profundidad, importá un paquete aislado por cada escala de 50
 - Con un Editor disponible, importá en un proyecto 2D de prueba y ejecutá **Tools → Tower Sprite Pipeline → Verificar demo de torretas** desde la escena. Revisá también a simple vista el giro en los ocho sectores, la oclusión, el origen de los disparos y las pistas durante la recarga. Probá una segunda relación de aspecto de la ventana.
 - En batch, sobre un proyecto aislado con el paquete importado, invocá `-batchmode -projectPath <proyecto> -executeMethod TowerSpritePipeline.Editor.TurretSceneCheck.RunBatch -turretScene Assets/TowerSpritePipeline/<pack_id>/Scenes/DemoTorretas.unity -logFile <archivo>`. El verificador termina la sesión al completar su muestreo en Play.
 - Si el Editor está fuera del entorno que genera el paquete, registrá las comprobaciones efectivamente realizadas y los pasos de Play pendientes. Identificá como reconstrucción cualquier vista previa generada desde las capas fuera de Unity.
+
+## Migración manual de un prefab con Animator
+
+Aplicá este caso solo a una integración que ya use Animator y para la que se haya solicitado la migración. En una copia de prueba, registrá GUID, estado inicial, bindings, Animator de la raíz y de todos los hijos, controlador de cada uno y componente que recibe la suelta. Cargá la copia con PrefabUtility.LoadPrefabContents. Identificá el hijo visual que contiene el receptor del evento y el SpriteRenderer móvil. En el ejemplo, visual es ese GameObject y controller es el RuntimeAnimatorController de destino.
+
+```csharp
+if (!visual.TryGetComponent<Animator>(out var animator))
+{
+    animator = visual.AddComponent<Animator>();
+}
+animator.runtimeAnimatorController = controller;
+```
+
+Evitá seleccionar el primer Animator de la jerarquía. Guardá en la misma ruta con PrefabUtility.SaveAsPrefabAsset y descargá el contenido en un bloque finally con PrefabUtility.UnloadPrefabContents. Abrí de nuevo el prefab, verificá referencias y GUID, y repetí el procedimiento con y sin componente previo. En los dos casos debe quedar un único Animator en ese hijo y una sola suelta por reproducción. Registrá por separado control de editor y prueba manual.
+
+Cuando el ocupante y la estructura tengan renderizadores distintos, revisá si un controlador anterior escribe en el sprite fijo. Desvinculá solo el sustituido por la migración. Conservá las pistas ambientales legítimas. En los ocho rumbos comprobá la misma transformación y el mismo sprite del edificio, con la suelta recibida en el hijo correcto. Repetí tras recargar la escena con sus overrides.
+
+## Cambio de sector antes de la suelta
+
+Usá un blanco que cruce de E a NE mientras la torreta prepara el disparo. Conservá una sola línea de tiempo. Registrá fase, tiempo dentro de ella, rumbo y salida del proyectil sobre la pose de suelta. Al cambiar de vista debe continuar la fase y salir una sola vez desde el anclaje NE. Repetí con blanco fijo al E y con pausa durante la preparación. Durante la pausa no avances la simulación ni emitas disparos.
+
+El ensayo independiente `test_review_controls.ReviewControls.test_turn_during_prepare_pause_and_single_release` empieza a preparar a los 140 ms, cambia el blanco a los 200 ms, pausa a los 240 ms y comprueba una suelta a los 290 ms. `test_turret_unity_clock.py` coteja además el reloj C# con el de Python donde haya CLR. Completá la revisión visual con las tres escenas de contacto de [entrega a Unity](unity-handoff.md).

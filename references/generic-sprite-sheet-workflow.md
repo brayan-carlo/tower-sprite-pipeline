@@ -1,5 +1,7 @@
 # Generic sprite sheet workflow (v3)
 
+For a requested Manus video, follow [Manus API or offline MP4](manus-video.md) for acquisition, authorization and credits. The FAL pricing, model selection and hosted cleanup steps below are specific to FAL. Reuse the same source profile, directional guides, raw review, body alignment, visual review and export for both providers.
+
 For a front, rear or three-quarter walk/attack, a walking turn, or a multi-clip request, use [directional views and sequences](directional-views.md) for camera wording, the reviewed guide registry, default timing and local composition.
 
 Use this reference for a new animation request built from one supplied isolated PNG. The facade owns backend selection, pricing, durable state, bounded retries, cleanup, frame selection and assembly.

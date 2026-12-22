@@ -50,6 +50,12 @@ class Scene:
     events: EventSet | None = None
 
 
+def isolated_actor_gif(frames, frame_ms, *, alpha_threshold=128):
+    """Export an independent ambient layer without changing the opaque scene path."""
+    from sprite_previews import transparent_gif
+    return transparent_gif(frames,frame_ms,True,alpha_threshold=alpha_threshold)[0]
+
+
 def _read_png(path):
     with Image.open(path) as image:
         if image.format != "PNG" or getattr(image, "n_frames", 1) != 1:

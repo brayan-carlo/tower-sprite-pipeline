@@ -75,7 +75,7 @@ def _transform(asset,layer,canvas):
  return asset.transform(tuple(canvas),Image.Transform.AFFINE,
   (c,sn,o[0]-c*t[0]-sn*t[1],-sn,c,o[1]+sn*t[0]-c*t[1]),resample=Image.Resampling.NEAREST)
 
-def render_recipe(recipe_path):
+def render_recipe(recipe_path, *, preview_only=False):
  path=Path(recipe_path).absolute()
  if path.is_symlink() or path.stat().st_size>2*1024*1024:raise ArticulationError('RECIPE_PATH_OR_LIMIT')
  root=path.parent.resolve()
@@ -89,7 +89,7 @@ def render_recipe(recipe_path):
  if not isinstance(canvas,list) or len(canvas)!=2 or any(type(v) is not int or not 16<=v<=2048 for v in canvas):
   raise ArticulationError('CANVAS_INVALID')
  ms=data.get('frame_ms')
- if type(ms) is not int or not 20<=ms<=1000 or ms%10:raise ArticulationError('TIMING_INVALID')
+ if type(ms) is not int or not 20<=ms<=1000 or (ms%10 and not preview_only):raise ArticulationError('TIMING_INVALID')
  if data.get('action') not in ('walk','attack') or data.get('orientation') not in ('left','right'):
   raise ArticulationError('PROFILE_UNSUPPORTED')
  _load_asset(_input(root,data.get('source')))

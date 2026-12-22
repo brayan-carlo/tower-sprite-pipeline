@@ -30,7 +30,7 @@ _WORDS = {
     ),
     "run": (
         "run runs running sprint sprints sprinting jog jogs jogging trot trots trotting "
-        "gallop gallops galloping correr corre corren corra corran corriendo carrera "
+        "gallop gallops galloping correr corre corren corra corran corriendo carrera corrida corridas "
         "trotar trota trote troten trotando galopar galopa galope galopando esprintar"
     ),
     "idle": "idle idling reposo quieto quieta",
@@ -45,6 +45,12 @@ _WORDS = {
     ),
 }
 _PHRASES = {
+    "death": (
+        r"(?:cae|caiga|caer)\s+de\s+rodillas?\s+(?:cuando|si|al)\s+(?:su\s+|la\s+)?"
+        r"(?:salud|vida|hp)\s+(?:llegue|llega|llegar|baje|baja)\s+a\s+(?:0(?![.,]\d)|cero)",
+        r"(?:falls?|drops?)\s+to\s+(?:(?:his|her|their)\s+)?knees\s+when\s+"
+        r"(?:health|hp)\s+(?:hits|reaches)\s+(?:0(?![.,]\d)|zero)",
+    ),
     "hit": (
         r"(?:gets?|getting|got|being|was|is)\s+(?:hit|struck|attacked)",
         r"(?:takes?|taking|receives?|receiving|react(?:s|ing)?\s+to|reaction\s+to)\s+"
@@ -100,12 +106,31 @@ def _negated(text, match):
     return _NEGATION.search(_CLAUSE.split(text[:match.start()])[-1])
 
 
+def punch_explanation(first, second):
+    """A single descriptive apposition, never a generic de-duplication rule."""
+    if not re.match(r"^un\s+unico\s+punetazo\b",_fold(second.strip())):
+        return False
+    if not re.search(r"\bataque\b",_fold(first)) or re.search(r"\b(?:luego|despues|otro|entonces|seguido|then|next)\b",_fold(second)):
+        return False
+    from sprite_views import normalize_view
+    try:
+        previous=normalize_view(first)
+        following=normalize_view(second)
+    except ValueError:
+        return False
+    return following is None or previous==following
+
+
 def resolve_action(text):
     """Resolve one identifiable action; preserve the caller's wording if ambiguous."""
     if not isinstance(text, str):
         raise ValueError("action must be text")
     original = text.strip()
     normalized = _fold(original)
+    first,comma,second=original.partition(',')
+    if (comma and ',' not in second and punch_explanation(first,second)
+            and resolve_action(first)=='attack' and resolve_action(second)=='attack'):
+        return 'attack'
     if normalized in {"hit", "golpe"}:
         return "hit"  # Both exact labels predate natural-language action requests.
     if normalized in {"attacks", "ataques"}:
@@ -387,6 +412,11 @@ def continuous_profile(action, orientation, subject, frames, *, guided=False, st
         checks.extend([("turn_progression", "Track continuous rotation through all three views."),
                        ("turn_support", "Track the visible support or body axis throughout the turn."),
                        ("identity_equipment", "Follow the same markings and attachments through the turn.")])
+    elif action=="run" and orientation in ("front_left","front_right"):
+        checks.extend([("support_transfer","Verify alternating ground contact, drive and recovery."),
+                       ("depth_gait","Preserve the requested three-quarter view and resolve near and far feet.")])
+        if frames==2:
+            phases=[phases[0],phases[-1]]
     elif frames == 2:
         phases = [phases[0], phases[-1]]
     profile["phases"] = [dict(id=key, description=detail) for key, detail in phases]

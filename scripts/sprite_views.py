@@ -173,6 +173,10 @@ def _clauses(text):
         stop = separators[index + 1].start() if index + 1 < len(separators) else len(text)
         clause = text[separator.end():stop].strip()
         if clause and _action(clause) in ("walk", "walk_turn", "attack", "run", "idle", "death", "fly", "hit"):
+            if separator.group().strip()=="," and _action(clause)=="attack":
+                from sprite_action_profiles import punch_explanation
+                if punch_explanation(text[start:separator.start()],clause):
+                    continue
             if text[start:separator.start()].strip():
                 pieces.append(text[start:separator.start()].strip())
             start = separator.end()
@@ -211,7 +215,7 @@ def requests_all_views(text):
     return isinstance(text, str) and bool(_ALL_VIEWS.search(_fold(text)))
 
 
-def parse_request(text, source_orientation=None, *, allow_unoriented=False):
+def parse_request(text, source_orientation=None, *, allow_unoriented=False, continuity=False):
     """Return one target per ordered action. A later stage inherits the outgoing view."""
     if not isinstance(text, str) or not text.strip():
         raise ValueError("Indica la acción solicitada.")
@@ -248,7 +252,8 @@ def parse_request(text, source_orientation=None, *, allow_unoriented=False):
             current = normalize_view(clause, current)
             if current is None and not allow_unoriented:
                 raise ValueError("Indica hacia dónde mira el personaje o utiliza una guía con vista identificada.")
-            if action == "run" and current not in _SIDES:
+            quarter_run=continuity and len(clauses)==1 and current in ("front_left","front_right")
+            if action == "run" and current not in _SIDES and not quarter_run:
                 raise ValueError("El perfil de carrera admite una vista lateral izquierda o derecha.")
             stage = dict(action=action, orientation=current)
         if len(clause.split()) > 1:

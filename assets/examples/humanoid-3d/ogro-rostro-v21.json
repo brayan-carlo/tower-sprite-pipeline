@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "base": "ogre-v2",
+  "name": "Ogro",
+  "bone": "head",
+  "chin_bone": "barba",
+  "center_cm": [0, -46, 214],
+  "look_at": [0, -1, 0],
+  "shape": {
+    "eye_spacing": 14.6,
+    "eye_height": 223.15,
+    "eye_depth": -58.25,
+    "brow_slope": 0.24,
+    "eye_radius": 0.99,
+    "jaw_width": 30.6,
+    "mouth_width": 18.8,
+    "mouth_offset": [-2.9, 3.7, -1.05],
+    "mouth_center": 209.95,
+    "mouth_drop": 2.55,
+    "chin_height": 196.4
+  },
+  "mapping": {
+    "skull": "Craneo", "jaw": "Mandibula", "nose": "Nariz", "lip":"Labio",
+    "brow_R":"Arco facial 158", "brow_L":"Arco facial 178", "cheek_R":"Arco facial 154",
+    "socket_L":"Cuenca lejana", "eye_L":"Iris lejano", "beard":"Barba",
+    "ear_R":"Oreja", "ear_L":"Oreja izquierda",
+    "locks":["Mechon 0","Mechon 1","Mechon 2","Mechon 3","Mechon 4","Mechon 5"]
+  },
+  "landmarks_px": {"eye_R":[162.5,46.5],"eye_L":[179.5,48.5],"mouth":[168.5,68.5]},
+  "regions_px": {"ojos":[151,37,185,53],"mandibula":[141,53,184,86],"mandibula_interior":[141,53,179,86],"encuentro_hombro":[179,53,184,86],"boca":[153,62,180,77],"cara":[124,16,186,103]},
+  "profiles_deg":[90,270],
+  "avoid_shoulder_px":[180,182.1],
+  "skull_group":"cráneo",
+  "scenes":{"walk":"Ogro-Marcha-V2.blend","punch":"Ogro-Punetazo-V2.blend"},
+  "outline_bands_px":[[17,0],[22,0],[25,-2.6],[27,-2.2],[31,-2.25],[34,-3.35],[36,-2.05],[38,-1.8],[40,0],[42,0],[44,0.85],[46,0.65],[47.5,-1.25],[49.5,-1.65],[52,-0.85],[55,-0.9],[57,0],[60,-1.4],[63,0]],
+  "outline_span_px":[168,183],
+  "neutral_expression":"Mirada ámbar corta bajo una ceja descendente. Boca apretada con comisuras bajas y dientes apenas visibles. Quijada ancha y barba oscura.",
+  "appearance":"Piel mineral gris, planos de sombra carbón, borde de ceja duro, barba quebrada y marfil cálido en grupos breves.",
+  "limits":{"eye_reprojection_px":2.2,"mouth_reprojection_px":3.8,"min_profile_iris_samples":3}
+}

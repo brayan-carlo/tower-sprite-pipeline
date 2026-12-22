@@ -7,6 +7,7 @@ import shutil
 from statistics import median
 import subprocess
 import tempfile
+from sprite_runtime import _host_environment
 from PIL import Image, ImageChops, ImageDraw, ImageStat
 from sheet_workflow_state import WorkflowError, sha_file, new_or_identical, encoded, read_json
 
@@ -33,7 +34,7 @@ def resolve_ffmpeg(explicit=None):
     if not candidate:raise VideoError('RUNTIME_REQUIRED')
     p=Path(candidate).expanduser().resolve()
     if not p.is_file():raise VideoError('RUNTIME_REQUIRED')
-    try:r=subprocess.run([str(p),'-version'],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=5,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+    try:r=subprocess.run([str(p),'-version'],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env=_host_environment(),timeout=5,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     except (OSError,subprocess.TimeoutExpired):raise VideoError('RUNTIME_REQUIRED') from None
     if r.returncode or len(r.stdout)>65536 or not r.stdout.startswith(b'ffmpeg version'):raise VideoError('RUNTIME_REQUIRED')
     return str(p)
@@ -50,7 +51,7 @@ def prepare_source(source, output_path, *, pixel_art=True):
     return {'path':str(dest),'sha256':sha_file(dest),'original_sha256':sha_file(source),'transform':{'scale':scale,'size':list(size),'offset':list(offset),'canvas':[1024,1024],'background_rgb':[110,110,110]}}
 
 def _ffmpeg(exe,args,maximum,timeout=45):
-    try:r=subprocess.run([exe,'-nostdin','-v','error',*args],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+    try:r=subprocess.run([exe,'-nostdin','-v','error',*args],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=_host_environment(),timeout=timeout,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     except (OSError,subprocess.TimeoutExpired):raise VideoError('VIDEO_DECODE_FAILED') from None
     if r.returncode or len(r.stdout)>maximum or len(r.stderr)>65536:raise VideoError('VIDEO_DECODE_FAILED')
     return r.stdout
@@ -151,7 +152,56 @@ def _edge_contacts(frame):
     return found
 
 
-def _preview_page(pixels, output_dir, first, stop, contacts):
+def low_contrast_edges(frame):
+    """Advisory only. Estimate compression noise away from the middle of each edge."""
+    import numpy as np
+    if min(frame.size)<20:
+        return []
+    if _corner_background(frame)==_PREVIEW_PAD:
+        diff=ImageChops.difference(frame,Image.new('RGB',frame.size,_PREVIEW_PAD))
+        box=diff.point(_PAD_MASK).getbbox()
+        if box:
+            l,t,r,b=box
+            if ((l==0 and r==frame.width and t>0 and abs(frame.height-b-t)<=2)
+                    or (t==0 and b==frame.height and l>0 and abs(frame.width-r-l)<=2)):
+                frame=frame.crop(box)
+    bg=_corner_background(frame)
+    if bg is None:
+        return []
+    a=np.asarray(frame,dtype='i2')
+    delta=np.abs(a-bg).max(axis=2)
+    corners=np.concatenate([d[:6,:6].ravel() for d in (delta,delta[::-1],delta[:,::-1],delta[::-1,::-1])])
+    noise=int(np.percentile(corners,97))
+    thresholds=sorted(set(max(noise+3,t) for t in (5,10,16)))
+    result=[]
+    for edge,strip in zip(('left','right','top','bottom'),(delta,delta[:,::-1],delta.T,delta.T[:,::-1])):
+        line=strip[3:-3,:3].min(axis=1)
+        matches=[t for t in thresholds if len(line)>=3 and
+                 np.any(np.convolve(((line>=t)&(line<38)).astype(int),[1,1,1],'valid')==3)]
+        if matches:
+            result.append(dict(edge=edge,noise=noise,thresholds=matches))
+    return result
+
+
+def low_contrast_runs(samples):
+    ranges=[]
+    last={}
+    for index,items in enumerate(samples):
+        for hit in items:
+            edge=hit['edge']
+            if edge not in last or last[edge]['last_frame_index']!=index-1:
+                last[edge]=dict(edge=edge,first_frame_index=index,noise_max=0,thresholds=[])
+                ranges.append(last[edge])
+            row=last[edge]
+            row.update(last_frame_index=index,noise_max=max(row['noise_max'],hit['noise']),
+                       thresholds=sorted(set(row['thresholds']+hit['thresholds'])))
+    result=[row for row in ranges if row['last_frame_index']-row['first_frame_index']>=2]
+    for row in result:
+        row['seconds']=[row['first_frame_index']/_FPS,(row['last_frame_index']+1)/_FPS]
+    return result
+
+
+def _preview_page(pixels, output_dir, first, stop, contacts, soft=None):
     tile = _PREVIEW_TILE
     cell_height = tile + _PREVIEW_LABEL_HEIGHT
     rows = math.ceil((stop - first) / _PREVIEW_COLUMNS)
@@ -161,6 +211,8 @@ def _preview_page(pixels, output_dir, first, stop, contacts):
         row, column = divmod(index - first, _PREVIEW_COLUMNS)
         x, y = column * tile, row * cell_height
         frame = Image.frombytes('RGB', (tile, tile), pixels.read(tile * tile * 3))
+        if soft is not None:
+            soft.append(low_contrast_edges(frame))
         if contacts is not None:
             for edge in _edge_contacts(frame):
                 intervals = contacts.setdefault(edge, [])
@@ -211,7 +263,8 @@ def phase_preview(raw_path, output_dir, *, ffmpeg_exe):
         count = min(decoded, _ANALYSIS_LIMIT)
         out.mkdir(parents=True, exist_ok=True)
         with pixel_path.open('rb') as pixels:
-            pages = [_preview_page(pixels, out, first, min(first + _FRAMES_PER_PAGE, count), contacts)
+            soft=[] if existing is None or 'low_contrast_hints' in existing else None
+            pages = [_preview_page(pixels, out, first, min(first + _FRAMES_PER_PAGE, count), contacts,soft)
                      for first in range(0, count, _FRAMES_PER_PAGE)]
     preview = {'schema_version': 1, 'raw_sha256': digest, 'analysis_fps': _FPS,
                'analysis_frame_count': count, 'analysis_truncated': decoded > count,
@@ -226,6 +279,10 @@ def phase_preview(raw_path, output_dir, *, ffmpeg_exe):
         if len(ranges) > _MAX_EDGE_RANGES:
             hints['additional_range_count'] = len(ranges) - _MAX_EDGE_RANGES
         preview['edge_contact_hints'] = hints
+    weak=low_contrast_runs(soft or [])
+    if weak:
+        preview['low_contrast_hints']=dict(ranges=weak[:_MAX_EDGE_RANGES],advisory=True,
+            limitation='Weak persistent edge signal. Review the source for clipping, shadows or noise.')
     new_or_identical(path, encoded(preview))
     return {'preview_path': str(path), 'page_paths': [str(out / page['file']) for page in pages],
             'preview': preview}

@@ -31,6 +31,11 @@ H3_STANDARD = ('From **November 16, 2026**, standard rates are **$0.05**, **$0.0
                'per second at **480p**, **768p**, and **1080p**, respectively.')
 H3_PRICING = H3_PROMOS + H3_STANDARD + ' Contact your sales representative to discuss permanent discounted pricing.'
 
+SYNTHETIC_UNDATED = ('Billing is calculated per second of video generated. Standard rates are $0.05, $0.08, '
+                     'and $0.16 per second at 480p, 768p, and 1080p, respectively. '
+                     'For example, 5 seconds of video at 768p costs $0.40.')
+
+
 MARKDOWN_FETCH = '''
  if (scene.markdown && model === scene.markdown.model) {
   const canonical = 'https://fal.ai/models/' + model;
@@ -109,6 +114,18 @@ class MarkdownReceiptTests(unittest.TestCase):
                 return estimate
             return workflow._quote(self.job, dict(quote=quote))['estimated_cost_usd_decimal']
 
+    def test_synthetic_undated_example_both_readers(self):
+        terms=SYNTHETIC_UNDATED
+        for gate in ('bridge','facade'):
+            def verify(sample,base):
+                return self.verify(body=model_document(workflow.H3,sample),account_base=base,gate=gate)
+            self.assertEqual(verify(terms,'0.05'),'0.48')
+            for text,base in [(terms,'0.04'),(terms.replace('0.40','0.41'),'0.05'),
+                              (terms.replace('0.16','0.06'),'0.05'),(terms+' Fees apply.','0.05'),
+                              (terms.replace('768p costs','480p costs'),'0.05')]:
+                with self.assertRaisesRegex(WorkflowError,'PRICE_RECEIPT_INVALID'):
+                    verify(text,base)
+
     def test_archived_public_price_selects_actual_2k_nano_and_768p_h3(self):
         self.assertEqual(self.verify(workflow.NANO), '0.12')
         self.assertEqual(self.verify(), '0.48')
@@ -181,8 +198,10 @@ class MarkdownReceiptTests(unittest.TestCase):
 class PrequoteRecoveryTests(unittest.TestCase):
     def test_same_manifest_requotes_before_first_submit_and_resumes_one_id(self):
         from test_sheet_video import FFMPEG
-        for strategy in ('sheet', 'video'):
-            with self.subTest(strategy=strategy):
+        for strategy, terms, base in (('sheet', NANO_PRICING, '0.08'),
+                                      ('video', H3_PRICING, '0.0375'),
+                                      ('video', SYNTHETIC_UNDATED, '0.05')):
+            with self.subTest(strategy=strategy, base=base):
                 fixture = fixtures.ManagedWorkflowTests()
                 fixture.setUp()
                 self.addCleanup(fixture.doCleanups)
@@ -201,8 +220,8 @@ class PrequoteRecoveryTests(unittest.TestCase):
                 self.assertIsNone(attempt['jobs']['primary']['request_id'])
                 fixture.scene['pending'] = True
                 model = workflow.H3 if strategy == 'video' else workflow.NANO
-                fixture.scene['markdown'] = dict(model=model, document=model_document(model, H3_PRICING if strategy == 'video' else NANO_PRICING),
-                                                  unit='seconds' if strategy == 'video' else 'image', base='0.0375' if strategy == 'video' else '0.08')
+                fixture.scene['markdown'] = dict(model=model, document=model_document(model, terms),
+                                                  unit='seconds' if strategy == 'video' else 'image', base=base)
                 network = fixtures.NETWORK.replace(" if(url.startsWith('https://api.fal.ai/", MARKDOWN_FETCH + " if(url.startsWith('https://api.fal.ai/", 1)
                 with patch.object(fixtures, 'NETWORK', network):
                     for _ in range(2):

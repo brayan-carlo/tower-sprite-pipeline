@@ -1,12 +1,47 @@
 # Tower Sprite Pipeline
 
-Convierte un PNG de personaje en una hoja de sprites animados, un mapa en un GIF con capas editables o una torreta en un prefab animado para Unity. Puedes dirigir el viento y el agua, apuntar en ocho direcciones y conservar las piezas detrás de sus soportes. Para los sprites, la skill controla el presupuesto de FAL y guía la revisión cuadro a cuadro. Puedes reconstruir los ejemplos en local.
+Diseña y anima un personaje en 3D en tu equipo, convierte un PNG o un video en una hoja de sprites 2D con tiempos, o crea mapas por capas y torretas animadas para Unity. Para generar video puedes elegir **Manus API v2** o **FAL**. El ejemplo 3D funciona sin cuenta.
 
-[English](README.md) · [Frases para copiar](#frases-para-copiar-en-codex) · [Instalación](docs/INSTALL.md) · [Ejemplos](examples/README.md) · [Cobertura](docs/STATUS.md) · [Roadmap](ROADMAP.md) · [Contribuciones](CONTRIBUTING.md)
+[English](README.md) · [Diseño 3D](#diseño-y-animación-de-personajes-en-3d) · [Manus](#animar-con-manus) · [Frases para copiar](#frases-para-copiar-en-codex) · [Instalación](docs/INSTALL.md) · [Ejemplos](examples/README.md) · [Cobertura](docs/STATUS.md) · [Roadmap](ROADMAP.md) · [Contribuciones](CONTRIBUTING.md)
+
+## Diseño y animación de personajes en 3D
+
+![La misma marcha 3D en ocho direcciones. La hombrera naranja permanece en el hombro derecho del personaje.](examples/walk-3d.gif)
+
+Una marcha, ocho ángulos de cámara y 16 poses por dirección. Sigue la hombrera naranja al cambiar de vista. Al renderizar el mismo cuerpo y movimiento desde cada ángulo, el equipo se mantiene en el lado correcto. [Reproduce este ejemplo sin conexión](examples/README.md#eight-direction-3d-walk).
+
+Define la silueta, las proporciones, el rostro y los materiales en reposo. Antes de animar, compara el modelo ajustado desde 16 ángulos. Si partes de un solo dibujo, todavía hay que diseñar las superficies ocultas. El ejemplo incluye una figura 3D sencilla y datos de movimiento. Un personaje detallado requiere una malla vinculada a su esqueleto y un adaptador para renderizarla.
+
+```text
+Usa $tower-sprite-pipeline para diseñar un humanoide 3D a partir de mis referencias.
+Muéstrame el frente, la espalda y ambos perfiles antes de animar. Conserva los colores.
+Después, exporta la misma marcha en ocho direcciones con una única escala y pivote.
+Haz todo el trabajo en local.
+```
+
+[Modelado y giro completo](references/humanoid-model-v2.md) · [Rostro y expresión](references/humanoid-face-v21.md) · [Marcha, puñetazo, corte y caída de rodillas](references/humanoid-actions.md)
+
+## Animar con Manus
+
+Puedes generar un clip con una clave de API por perfil, sin iniciar sesión en el navegador integrado. También puedes importar un MP4 de Manus junto con el PNG original y procesarlo en tu equipo. [Configura tu clave](references/manus-video.md#elección-de-cuenta) · [Generación y créditos](references/manus-video.md#presupuesto-y-preparación) · [Importación local](references/manus-video.md#mp4-existente-y-revisión-común)
+
+| Punto de partida | Flujo | Control del costo |
+| --- | --- | --- |
+| PNG y API de Manus | Manus recibe las imágenes preparadas y la consigna. La skill recupera el video y revisa el movimiento. | Cada generación consume créditos variables y requiere autorización. |
+| PNG y MP4 existente | Selección de poses, revisión del ciclo y limpieza local del fondo gris con permiso. | Sin generación adicional ni clave. |
+| PNG y FAL | El flujo de FAL consulta los precios y controla el presupuesto autorizado. | FAL tiene su propio límite en dólares. |
+
+Con ambos proveedores se revisan identidad, equipo, escala, apoyos y tiempos. El centrado horizontal del torso conserva el movimiento vertical. Antes de exportar se comprueban la hoja transparente y el GIF decodificado a tamaño de juego.
+
+```text
+Usa $tower-sprite-pipeline con mi PNG original y un MP4 de Manus que ya tengo.
+Elige ocho poses para una corrida hacia la izquierda. Quita el fondo gris en local.
+Centra el torso en X, conserva la altura del salto y revisa el cierre del ciclo.
+```
 
 ## Frases para copiar en Codex
 
-Pega un bloque completo en un chat de Codex con la skill instalada. Para los personajes, adjunta un PNG del personaje aislado. Puedes probar las caminatas y el martillazo con la guardiana del repositorio. [Instalar la skill](docs/INSTALL.md#install-the-skill-in-codex) · [PNG de la guardiana](examples/quarry-guardian/source.png)
+Pega un bloque completo en un chat de Codex con la skill instalada. Para animar un PNG, adjunta el personaje aislado. Puedes probar las caminatas y el martillazo con la guardiana del repositorio. [Instalar la skill](docs/INSTALL.md#install-the-skill-in-codex) · [PNG de la guardiana](examples/quarry-guardian/source.png)
 
 ### Planificar o cotizar antes de generar
 
@@ -192,7 +227,7 @@ En la consola, usa ambos parámetros numéricos para indicar otra cantidad o cad
 2. Revisar el video disponible y los cuadros extraídos o la hoja sobre fondo opaco antes de pagar la limpieza. Si el apoyo o el impacto aparece en el video, volver a extraerlo del mismo archivo.
 3. Reproducir el GIF a tamaño de juego. En un ciclo, revisar el paso del último cuadro al primero. En un ataque, distinguir la preparación, un solo impacto y la recuperación. Al corregir la apariencia, se conserva el movimiento aprobado fuera de la zona retocada.
 
-La generación de movimiento en FAL requiere una cotización vigente y un presupuesto autorizado. [Instalación y clave](docs/INSTALL.md) · [Revisión del movimiento](references/lateral-action-review.md) · [Pruebas locales](docs/VALIDATION.md)
+Manus requiere autorización para consumir créditos variables. FAL requiere una cotización vigente y un presupuesto autorizado. [Instalación y clave](docs/INSTALL.md) · [Revisión del movimiento](references/lateral-action-review.md) · [Pruebas locales](docs/VALIDATION.md)
 
 Cada tarea nueva administrada tiene un límite compartido predeterminado de US$2. La ruta automática selecciona un video de cinco segundos condicionado por la imagen, según la preferencia de modelos configurada y los precios vigentes de la cuenta. Antes de limpiar, se revisa cada par de cuadros consecutivos; en los ciclos también se revisa la unión final. Los trabajos existentes conservan su contrato. [Selección de modelo y continuidad](references/generic-sprite-sheet-workflow.md#model-selection-for-new-motion)
 

@@ -1,0 +1,24 @@
+{
+  "body": {
+    "thigh": 34,
+    "shin": 31,
+    "hip": 12,
+    "ankle": 6,
+    "heel": 5,
+    "ball": 8,
+    "toe": 5,
+    "arm": 21,
+    "forearm": 16,
+    "chest": 30,
+    "clavicle": 16,
+    "neck": 7,
+    "neck_forward": 1,
+    "head_forward": 4,
+    "shoulder_height": 27,
+    "waist": 4,
+    "sacrum": 5
+  },
+  "gait": {
+    "arms": "symmetric"
+  }
+}

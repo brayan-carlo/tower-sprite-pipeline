@@ -1,5 +1,10 @@
 # Public roadmap
 
+## Available on main from 22 December 2026
+
+- [Design and animate a 3D humanoid](docs/INSTALL.md#local-3d-character-design) with body and face checks. Build the [eight-direction walk](examples/README.md#eight-direction-3d-walk) from the included tracks, then adapt a renderer to your own mesh.
+- [Use Manus API v2 or import an existing MP4](docs/INSTALL.md#manus-api-v2). Keep credential profiles separate, resume the recorded task and check timing, scale, horizontal alignment and alpha before export. The existing FAL workflow remains available.
+
 ## Available on main from 11 December 2026
 
 - Animate turret mechanisms in eight directions with independent projectiles, release and reload. Keep the aiming action separate from ambient tracks and validate fixed supports and foreground occlusion.

@@ -639,6 +639,10 @@ def recover_exports(manifest):
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     sub=parser.add_subparsers(dest='command',required=True)
+    preview=sub.add_parser('preview')
+    preview.add_argument('--recipe',required=True)
+    preview.add_argument('--destination',required=True)
+    preview.add_argument('--event-frame',type=int)
     build_parser=sub.add_parser('build')
     build_parser.add_argument('--recipe',required=True)
     build_parser.add_argument('--source-geometry',required=True)
@@ -654,7 +658,10 @@ def main(argv=None):
         if name=='export': cmd.add_argument('--destination',required=True)
     args=parser.parse_args(argv)
     try:
-        if args.command=='build': result=build(args.recipe,read_json(args.source_geometry),args.workspace_root,
+        if args.command=='preview':
+            from sprite_previews import study_recipe
+            result=study_recipe(args.recipe,args.destination,args.event_frame)
+        elif args.command=='build': result=build(args.recipe,read_json(args.source_geometry),args.workspace_root,
             task_manifest=args.task_manifest,target_id=args.target_id,max_attempts=args.max_attempts)
         elif args.command=='review': result=review(args.run_manifest,read_json(args.review_file))
         elif args.command=='revise': result=revise(args.run_manifest,args.recipe,args.feedback,

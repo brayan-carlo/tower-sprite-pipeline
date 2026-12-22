@@ -1,5 +1,18 @@
 # Publication validation
 
+## 22 December 2026 character update
+
+The Windows release check used Python 3.12, NumPy 2.3.5, Pillow 13.0.0, SciPy 1.18.1, ModernGL 5.13.0, FFmpeg 7.1 and Node.js 24. The scope was the new features and selected regression suites.
+
+| Check | Result |
+| --- | --- |
+| Public tests | 1,034 Python tests passed out of 1,038 selected. Two optional artwork checks passed separately with a local fixture. Two filesystem checks remained skipped because the account could not create symlinks. Both Node suites passed all 175 tests. |
+| Local 3D | The motion commands produced 62 walk, 94 punch, 127 strike and 97 fall samples. The [walk demo](../examples/README.md#eight-direction-3d-walk) exports eight PNG and JSON pairs with the same pivot, 16 poses per view and the original heel events. The combined GIF shows the right shoulder in orange. |
+| Manus | Twelve offline tests covered credential isolation, simulated API calls, duplicate submission protection, video import, masking, alignment and export. A separate local replay of an existing MP4 matched the reference sheet, eight individual PNGs and timed GIF byte for byte. No paid task was submitted during the release check. |
+| Earlier examples | The four approved sprite clips passed the gallery check. Their original art and timing remain unchanged. |
+
+The 3D demonstration uses procedural geometry driven by the public skeleton. Adapting a detailed character in Blender, checking that character in the target game and obtaining visual approval are separate steps. Provider tests cannot establish a future price, a daily credit split or a guaranteed video model.
+
 ## 20 December 2026 map layers
 
 The map and installation suites passed 113 and 3 tests respectively. The lunar example reproduced the same 11 files as the earlier build. Its isolation checks compare bare ground, the hidden railing, the hidden beacon, both hidden together and the restored view. [Run the example](LIVING-MAPS.md).

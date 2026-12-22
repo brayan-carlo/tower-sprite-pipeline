@@ -86,20 +86,38 @@ def _validate(report, original_sha, guide_sha, size):
         raise WorkflowError("VIEW_GUIDE_EQUIPMENT_INVALID")
 
 
+def rejection_path(library, source_sha, pose_sha):
+    return Path(library).expanduser().resolve() / source_sha / "rejected" / (pose_sha + ".json")
+
+
+def check_rejected(library, source_sha, pose_sha, path):
+    if (rejection_path(library, source_sha, pose_sha).exists()
+            or (Path(path).resolve().parent / "guide-rejection.json").exists()):
+        raise WorkflowError("VIEW_GUIDE_REJECTED")
+
+
 def register(library, original, guide, report):
     raw, size, original_pixels = _png(original)
     pose, guide_size, guide_pixels = _png(guide)
     source_sha, pose_sha = (hashlib.sha256(d).hexdigest() for d in (raw, pose))
+    check_rejected(library, source_sha, pose_sha, guide)
     if guide_size != size:
         raise WorkflowError("VIEW_GUIDE_CANVAS_MISMATCH")
     _validate(report, source_sha, pose_sha, size)
     if original_pixels == guide_pixels and report["source_orientation"] != report["orientation"]:
         raise WorkflowError("VIEW_GUIDE_ANGLE_UNCHANGED")
     root = Path(library).expanduser().resolve() / source_sha / report["orientation"] / report["support"] / scope_sha(report)
-    root.mkdir(parents=True, exist_ok=True)
-    new_or_identical(root / "guide.png", pose)
-    receipt = root / "review.json"
-    new_or_identical(receipt, encoded(report))
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        new_or_identical(root / "guide.png", pose)
+        receipt = root / "review.json"
+        new_or_identical(receipt, encoded(report))
+    except OSError as error:
+        import errno
+        if (getattr(error,"winerror",None)==206 or error.errno in (206,errno.ENAMETOOLONG)
+                or (getattr(error,"winerror",None) in (2,3) and len(str(root/"review.json"))>=260)):
+            raise WorkflowError("VIEW_GUIDE_PATH_TOO_LONG") from error
+        raise WorkflowError("VIEW_GUIDE_STORAGE_ERROR") from error
     return str(receipt)
 
 
@@ -193,6 +211,9 @@ def resolve(original, request, options):
         report = _read_receipt(location)
         png, dimensions, guide_pixels = _png(location.parent / "guide.png")
         digest = hashlib.sha256(png).hexdigest()
+        check_rejected(library, original_sha, digest, location)
+        if len(location.parents) >= 5 and location.parents[3].name == original_sha:
+            check_rejected(location.parents[4], original_sha, digest, location)
         _validate(report, original_sha, digest, size)
         if (dimensions != size or report["orientation"] != view or support and report["support"] != support or
                 options.get("source_orientation") and normalize_view(options["source_orientation"]) != report["source_orientation"]):
@@ -266,9 +287,12 @@ def main():
         print(json.dumps({"state":"VIEW_GUIDE_REGISTERED","receipt":path}))
         return 0
     except (OSError, ValueError, KeyError) as err:
-        print(json.dumps({"state":"BLOCKED","block_reason":getattr(err,"code","VIEW_GUIDE_INVALID")}))
+        code=getattr(err,"code","VIEW_GUIDE_INVALID")
+        result={"state":"BLOCKED","block_reason":code}
+        if code=="VIEW_GUIDE_PATH_TOO_LONG":
+            result["hint"]="Usá una raíz corta y con permiso de escritura para --library."
+        print(json.dumps(result))
         return 2
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

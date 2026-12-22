@@ -22,6 +22,118 @@ Before each image-tool call, record its exact prompt, source/reference file hash
 
 Prepare fixed RGBA ownership layers with overlap at joints throughout their angular range. Keep blade/guard/grip rigid and attached to the hand; articulate shoulder and elbow when the observed action needs it. Inspect restored cloak connections and adjacent equipment for doubled fragments. Leg near/far identity follows attachment, not current horizontal position. For a projected ground walk, solve foot pitch/contact, ankle and knee coherently, then inspect the actual soles and transfer of support.
 
+### Planning a walk from a single PNG
+
+When the original supplies enough detail for local construction, separate the supporting and swinging legs, torso, head and secondary cloth. Document reconstructed hidden surfaces. Advance the planted foot opposite the intended travel of the character. Account for the change from heel to toe as the sole rolls. Test poses 1, 3, 5 and 7 first.
+
+Use [native_walk_ik.py](../scripts/native_walk_ik.py) for a two-segment leg at scale 1. Supply the hip, knee, ankle and shoe landmark in a common rest pose. If the shoe was cut from a different part of the image, translate its landmark to the leg's ankle first. In swing, target the ankle itself. A target beyond the reach of the leg calls for adjusting the stride or pelvis height.
+
+```python
+from native_walk_ik import solve_leg
+
+pose = solve_leg(hip, knee, ankle, hip_target=pelvis_attachment,
+                 foot_point=sole_landmark, foot_target=ground_target,
+                 pitch=shoe_angle_degrees, facing=orientation)
+```
+
+Use the returned hip, knee and ankle as layer targets and the thigh, shin and foot angles as rotations from the original art. Subtract each crop's top-left offset from its original pivot to obtain the layer origin. Verify contact against the **visible sole pixels** in the composed frames. A mathematically reachable point can be occluded. Inspect disconnected pixels near moving boundaries for parts assigned to two layers. When correcting one cut, compare the rendered pixels outside that region across all eight frames.
+
+### Check the leg in three-quarter view
+
+The hooded zombie test held the bottom of each supporting boot within one pixel of its floor. The user still saw crooked feet, twisted legs and an uneven walk. The near boot showed its underside throughout the step. Check these points before treating a clean silhouette or a steady floor line as evidence of a usable walk.
+
+1. Find a view of each boot bearing weight. Trace the toe, heel, opening and ankle. A rotation in the image plane cannot hide a visible underside. When the original shows one raised sole, a matching planted toe and cuff from the same character can supply the other view. Document reconstructed leather, hidden heel and shadow. Preserve a separate near and far leg through the crossing.
+2. Use the default side-view solve for motion parallel to the image. For a fixed oblique view with negligible vertical foreshortening, supply a single `stride_projection` in (0, 1] to `solve_leg`. Estimate the horizontal fraction of forward travel for this camera and record the assumption. Use full segment lengths in the walking plane. Projected segments can be shorter than their artwork. Anchor the thigh at the knee and the shin at the ankle when the belt and kneecap can cover the surplus. Inspect overlaps at peak bend. Avoid double projection of already shortened reference lengths.
+3. Track the hip, kneecap, ankle, toe and heel in order across both steps and the loop seam. Compare `sole_pitch(heel, toe, facing=orientation)` with the same landmarks on a planted boot. Positive means toe up. Distinguish predicted points from visible marks. The toe stays ahead of the heel, the ankle follows the opening and the knee follows the line of travel. During loading check heel roll, flat stance, then toe release. Check horizontal movement of the active contact against intended travel as well as its height. Review both feet enlarged and the whole figure at game size.
+4. Compare the revised keys with the previous cycle at identical timing and scale. For a timing study, evaluate intermediate joint poses along the same loop at constant total duration. Check the original keys again and inspect the new overlaps. Keep timing studies separate from the eight-frame profile and its approval process. Record the user's assessment of motion separately from the clarity of the artwork.
+
+### Compare an oblique walk with a reference GIF
+
+The second zombie test still fell short of the user's reference after the flat foot correction. For an articulated motion study with an existing GIF, preserve its bytes, decode its real frame delays and note which heel strikes first. Match that event by a whole-frame phase shift in the comparison only. Keep both panels at one scale, with a fixed crop and the original timing. Review the eight poses first. Compare a denser cycle separately, with the same duration and identical original keys.
+
+Use [native_walk_kinematics.py](../scripts/native_walk_kinematics.py) when the sole needs to turn in depth. Work in forward, down and lateral coordinates. This example uses illustrative art units.
+
+```python
+from native_walk_kinematics import knee_in_space, sole_in_space, view
+
+hip = (5, -95, 8)
+foot = sole_in_space(18, 0, 12, yaw=-10, heel=-7, toe=24,
+                     height=16, pitch=15, lift=0)
+knee = knee_in_space(hip, foot["ankle"], 48, 40)
+points = {name: view(p[:2], p[2], heading=45, elevation=4)
+          for name, p in dict(hip=hip, knee=knee, **foot).items()}
+```
+
+- Move the flat-ankle origin along the ground at the intended speed. Keep foot yaw fixed under load. Roll from positive pitch on the heel through zero to negative pitch on the toe. Change yaw during swing. Render the shoe from the same pitch, yaw, dimensions and projected ankle. Check the visible cuff and sole on the decoded frames.
+- If the foot turns out while the knee still faces straight ahead, try `knee_in_space(hip, foot["ankle"], 48, 40, swivel=-12)` for the example above. The optional angle rotates the knee around the hip-to-ankle axis while preserving both segment lengths. Negative angles open toward positive lateral, matching the yaw sign convention for a vertical leg. Author the amount from the kneecap and instep in each view. Foot yaw and knee swivel can differ. Preserve the original solve with the default zero.
+- At toe-off and landing, match the incoming and outgoing ground velocities. During swing, a change of pitch through zero can create a kink if clearance always follows the lower of the two ends. Inspect the ankle path between keys, round that transition in the airborne interval, then verify the loaded contact and foot clearance independently. Also check that the exposed sole, cuff and heel remain readable in the rendered crossing at full speed and half speed. Recheck unchanged regions against the prior PNGs and the decoded GIFs.
+- Check both the world contact and the projected sole. In the zombie study the loaded point stayed on its plane, yet the lowest visible row varied by 18 px over the cycle. A lower camera reduced that spread to 1 px, matching the reference for this view. Calibrate from the actual reference, without shifting individual frames or assuming a universal ground tolerance. Measure the trailing toe separately at both transfers. Label the crop or mark the pixels, and skip measurements when the toe is hidden.
+- Inspect the shoulder counterturn, hip shift, knee bend and delayed cloth together. Compare contact, crossing, release and recovery, including the last-to-first transition. Record which landmarks are observed, inferred or hidden. Review the full silhouette and an enlarged lower-body loop. Test continuity between keys and recheck the end of each periodic curve.
+- Keep this study separate from managed generation. The helper supplies geometry only. A custom surface renderer, a sixteen-pose preview or a different contact schedule does not qualify as an eight-frame recipe. Preserve the existing attempt budget, workflow gates and approved control. Record the user's quality threshold and any remaining difference before considering promotion. Passing geometry checks alone cannot establish visual parity.
+
+### Increase stride and recover the trailing leg
+
+For a short step, measure the distance travelled between two contacts of the same heel. Keep the cycle duration, crop and scale fixed for comparison. Separately record the projected leading toe at contact, the trailing boot clearance after release and the frame where the feet cross. A larger gap between boots can come from the rear foot staying behind too long. Inspect the next step and both sides of the loop.
+
+Use [native_stride.py](../scripts/native_stride.py) together with `sole_in_space` and `knee_in_space`.
+
+1. Plan the new ground speed and the turning pelvis together. Sample `descent_for_reach(hip, ankle, thigh=thigh, shin=shin, min_bend=angle)` along each leg. The result is the extra downward travel needed to retain that bend. Revise the hip path in advance of the reach and solve both legs again. Keep the torso rigid. Never stretch a shin or clip an individual frame to make a longer step fit.
+2. Keep the supporting toe planted while the heel rises. At release and strike use `ankle_boundary` with the same sole geometry, lane, pitch, pitch rate and forward speed used on the ground. The ankle velocity includes rotation around the loaded edge. Match both horizontal components when fitting the swing, scaling derivatives to the time unit of the spline. Start and end free lift and yaw changes with zero slope.
+3. Fold the knee as the trailing heel rises, let the knee lead and unfold the shin as the foot passes under the body. Use `airborne_origin` to recover the sole track from the ankle, pitch and yaw on each airborne sample. Check clearance through zero pitch. Check position and velocity on both sides of every boundary, including the wrap. Keep each boot's palette tied to its leg even when it crosses the lateral origin.
+4. Inspect the visible ankle, knee plate and cuff in slow motion and in a moving full-speed walk. Compare the same instant separately from each version's maximum reach. Report any early extension, pause or excess turn that survives. In the zombie study, checking only the fifth pose hid differences in the preceding and final poses. A projected distance on an occluded boot is unknown.
+
+### Ease the leg into heel strike
+
+An ankle can match the ground velocity at contact and still brake abruptly in the preceding frames. In the zombie V6 study, one of the two requested pre-contact poses was already in stance. Measure the timestamp of each pose and each heel strike before reshaping the motion. Keep the comparison clock, scale and original key order fixed. Do not disguise early contact by holding a single frame.
+
+Use [native_landing.py](../scripts/native_landing.py) when the heel needs a gradual stop. Pick a point in late swing where the knee still leads. Use `cubic_state` to read position, velocity and acceleration inside a Hermite segment. Convert all derivatives to one clock. Include forward travel in the ankle motion and use `heel_state` to include the effects of changing pitch and yaw. For each horizontal heel component, call `settle` from that state to the intended contact point in ground coordinates. The quintic ends at rest with zero acceleration. Reconstruct the ankle from the rolling shoe. Match pitch, yaw and clearance to their stance curves separately and solve the knee again.
+
+Sample in ground coordinates through the entire last swing interval. Check for an early stop, a second acceleration, overshoot, scraping and a final velocity spike. A polynomial with arbitrary incoming derivatives can fail these checks. Inspect the frame before, at and after both contacts in a moving shot. With a changing forward speed, use the same integrated distance for both feet, the root, the camera and the verification. Recheck the outgoing boot and the time shared between supports. Record any loss of clearance or overlap as well as the improvement at the requested poses. Compare silhouettes separately from computed joint speeds.
+
+### Check the handoff between feet and how the joints fit together
+
+If each foot plants correctly but the walk still looks mechanical, inspect the transfer at ground level. Mark heel contact, shared support, release of the trailing toe, receiving knee flexion and the rise over the loaded leg. Include the loop boundary. Check in a fixed view at the original cadence before comparing dense samples. An eight-pose loop can skip a whole exchange. A moving camera can hide slipping.
+
+Use [native_weight_transfer.py](../scripts/native_weight_transfer.py) for an alternating walk with a known interval of double support. Give each leg the time elapsed since its heel strike and the time until the opposite heel lands, measured from that strike. Use the same period and overlap for both. In the zombie V5 study the two authored step durations were 417 and 383 ms with 52 ms of shared support at each change. Determine timings for each new character from the gesture and reference. Load fractions are animation controls. Do not report them as measured forces.
+
+```python
+from native_weight_transfer import hip_sockets, knee_frame, support_share
+
+near = support_share(t - near_hit, step=near_step, overlap=shared, period=cycle)
+far = support_share(t - far_hit, step=cycle-near_step, overlap=shared, period=cycle)
+hip_a, hip_b = hip_sockets(center, width=width, yaw=yaw, drop=drop)
+axis, bend, half_cos = knee_frame(hip, knee, ankle)
+```
+
+Anchor both leg solves to a single turning pelvis and check the distance between its sockets in 3D. Check complementary loads, ground contact under each nonzero share, and the world position of the loaded heel or toe over the *whole* stance. During double support the two feet have independent contact constraints. Test the timing of the pelvis and sternum against the actual knee bend on both legs. Track acceleration peaks and inspect the nearby frames. Preserve torso rigidity, the face and sole detail.
+
+Inspect the isolated upper and lower legs before compositing. A shared metal rim on both pieces can show up twice when the knee bends. Give each visible plate a single owner, continue the underlying material into the socket, and orient the plate from the moving bones with a fixed local offset. Check actual rendered overlap under the thigh, knee, cuff and cloth in all poses, including the far leg. Inspect the shoulders and elbows during the opposite turn. Compare enlarged crops and real-time silhouettes with earlier work and the archived reference. Keep the artist's assessment separate from numerical checks.
+
+### Check chest rigidity and the transfer of weight
+
+When the torso looks like rippling paper, register copies of the decoded frames to a visible sternum landmark. Compare the lower sternum, both rib margins, shoulder sockets and belt through both supports. Check the original framing separately for the actual transfer of weight. In the zombie V3.4 study the lower sternum shifted about 20 px horizontally relative to the upper chest, compared with about 2 px in its archived reference. Mixing the pelvis turn into the middle of the ribs changed the two diagonals even with a stable face, connected silhouette and planted soles. These estimates describe that study only.
+
+Use [native_rigid_torso.py](../scripts/native_rigid_torso.py) with a fixed rest surface in camera coordinates. Transform the sternum, ribs and both shoulder sockets with a single pose. Articulate the belt below the ribs, keep the collar transition on the cloth, and let only the loose parts lag. A change in apparent width during a turn can be valid. Keep depth for the rigid check.
+
+```python
+from native_rigid_torso import RigidTorso, check_rigid_landmarks
+
+pose = RigidTorso(rest_pivot, chest_center, yaw=yaw, pitch=pitch, roll=roll)
+xyz = pose.transform(rest_surface_xyz)
+# Sample corresponding anchors again after any textile blending or layer mapping.
+check_rigid_landmarks(rest_landmarks, rendered_landmarks_xyz)
+```
+
+Choose anchors across both sides and heights, including diagonals. Sample between keys and across the loop boundary. Check that the torso loads after heel contact and rises as the support leg passes underneath. Compare the weight shift, arm swing, head and cloak at the intended cadence, then inspect a chest close-up for seams or sliding texture. Preserve earlier leg and facial controls when testing the change. Record any inferred depth and observed differences from the reference. A geometry result or a high frame rate alone cannot certify realism or user acceptance.
+
+### Correct a head or neck without changing the walk
+
+If a user sees an unstable face, check a close-up with the head moving and a second view registered to the skull. Inspect the hood opening, jaw, collar overlap and shoulder movement. In the zombie V3.1 test, an independent jaw curve and a deformation across the face changed its proportions during the step. Preserve the source expression unless the motion calls for a change. For a translation-only correction, carry the skull, teeth and inner hood together at integer coordinates. Let the collar transition continuously into the moving shoulders. Inspect the result for stiffness at game scale.
+
+Use [native_pose_stability.py](../scripts/native_pose_stability.py) on matching frames. Define a half-open correction rectangle containing the old and new silhouettes and the cloth transition before comparing. Use `check_local_change(before, after, box)` on RGBA PNGs and independently on decoded GIF frames. Reuse the prior palette if requantization changes unaffected pixels. For an unobstructed patch moved by integer translation, `check_translated_patch(reference, frame, source_box, (dx, dy))` checks every channel. Match alpha conventions first. For GIFs, use a decoded reference from the same palette. For intended rotation, expression changes or occlusion, inspect registered landmarks and visible contours instead. Keep all previous foot, torso and timing controls.
+
+For a collar or another patch that should keep facing the camera, check the actual renderer triangles with `check_front_patch(source_xy, projected_xy)`. Use corresponding vertex order and matching axes. Test the sampled poses and the path between them, including the wrap. In the V3.2 zombie walk, three elements of the collar folded at pose 9 of 16 even though the face patch was stable and the silhouette stayed connected. A broader transition across both axes removed the fold. Keep this check local to the intended front surface. A true 3D surface turning away from the camera may legitimately reverse its projection.
+
 ## Recipe and source geometry
 
 The agent writes a `native_articulated_layers_v1` recipe. All referenced files are bounded relative paths beneath the recipe directory, without `..`, symlinks or junctions, with exact SHA-256 values. Preserve the observed source and native input bytes. Do not relabel local composites as raw tool output.
@@ -104,3 +216,11 @@ The native direct export commands above apply only to historical policy-absent s
 Registered exports are checked for changed artifacts/receipts. Recovery handles interrupted writes and revocations; conflicting foreign files are reported and preserved, with delivery blocked as appropriate. Do not delete or overwrite them to silence a conflict. Unregistered copies outside known destinations cannot be discovered or remotely revoked. This profile has no `adopt-export` command.
 
 Deliver only the verified export and its concrete review findings. One accepted character/action proves viability for that case, not a general reliability percentage or that fal can be discarded. Keep the fal route available.
+
+## Estudio previo sin intentos ni exportación
+
+Antes de gastar un intento en una pose con cruces delicados, ejecutá `scripts/native_articulated_workflow.py preview --recipe RECETA --destination NUEVA --event-frame 4`. El evento es opcional y se numera desde 1. Conservá el SHA de la receta, la lámina sobre fondo medio, las poses y el archivo de observaciones. Anotá el primer cuadro problemático de cada cruce, apoyo y objeto. Al construir con la misma receta compará las celdas y revisá el movimiento completo por separado. Este estudio local no autoriza entregas.
+
+Para equipo fino y paleta limitada usá `scripts/sprite_previews.py POSE01.png POSE02.png --out NUEVA --frame-ms 125 --size 64 64 --color-region 18 20 22 24`. Pasá la secuencia completa en orden. Agregá --loop únicamente para ciclos. Compará los dos APNG pequeños por área y vecino más cercano, con atención a líneas diagonales y alfa gradual. La región en coordenadas nativas excluye el borde derecho e inferior. Compará el error RGB medio local y global para median_cut y max_coverage tras decodificar. Si la región está vacía se omite su medida. Inspeccioná ambas opciones cuando mejorar el detalle penalice la piel o la tela. Los originales y el valor predeterminado quedan intactos.
+
+La cadencia del juego sigue expresada en frame_ms. Para un GIF diagnóstico, `sprite_previews.gif_delays` redondea límites acumulados a 10 ms con empate hacia abajo y guarda gif_delays_ms. Ocho cuadros de 125 ms alternan 120 y 130 ms durante un segundo. El cuarto empieza a 375 ms en juego y 370 ms en el GIF. Conservá los tiempos de juego para los eventos. Los contratos históricos de entrega siguen usando sus propias restricciones.

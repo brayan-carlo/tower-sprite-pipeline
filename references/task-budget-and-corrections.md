@@ -1,5 +1,7 @@
 # Shared task budget and correction evidence
 
+The dollar ledger below describes FAL. For [Manus video](manus-video.md) preserve the same human task and targets, keep the Manus task record in credits, and carry previous costs and correction evidence forward. Never convert included credits into a guaranteed dollar balance or change providers to bypass a cap. A mixed task with a strict aggregate ceiling requires a verifiable bound before further generation.
+
 This is agent bookkeeping. The user still supplies the image, action, direction and timing; do not ask for task IDs, JSON, receipts or runtime paths.
 
 ## One human task, one ledger
@@ -164,3 +166,17 @@ A fresh quote for an existing held regional plan uses `reprice_plan` on that sam
 attempt. Retained exposure is counted once: a same-price refresh can succeed
 with zero available remainder, while only a positive reservation delta consumes
 additional availability. Submitted quotes and uncertain exposure remain retained.
+
+## Rechazo de una pose recuperada
+
+GUIDE_IMAGE_READY identifica un archivo descargado pendiente de revisión. Para una orientación incorrecta o equipo cambiado, releé guide_attempt y guide_sha256 con inspect. Registrá el motivo sobre ese archivo con `generic_sprite_workflow.py reject-guide --run-manifest RUN --attempt-id INTENTO --guide-sha256 SHA --reason MOTIVO --guide-library BIBLIOTECA`. Usá la misma biblioteca que en registro y resolución. El recibo junto al PNG vincula intento, ejecución, vista, maestro y SHA rechazado. La biblioteca registra la exclusión por huella y el historial de la tarea conserva el rechazo. No traslades copias a otra biblioteca para eludir el rechazo.
+
+El estado GUIDE_REJECTED ofrece guide_rejection con defect y evidence. Copiá ambos valores sin alterarlos y agregá plan con la corrección concreta. Solo si el usuario autorizó generar, la política de intentos sigue vigente y hay reserva suficiente, usá ese JSON en `revise --run-manifest RUN --feedback TEXTO --correction-file ARCHIVO` dentro de la misma ejecución. Un rechazo no concede nuevos intentos, no devuelve reservas consumidas y no inicia la corrección. Un encargo local permanece local.
+
+## Consentimiento adicional para construcción local
+
+Cuando el usuario haya autorizado explícitamente construir localmente un objetivo ya sellado, verificá el mensaje y su alcance. Con `sprite_task_ledger.inspect_task` obtené task_id, authorization_sha256 y el target_id existente. Usá `sprite_task_ledger.authorize_native(task_manifest, authorization)` con esos tres campos, operation igual a native_motion_construction, consent booleano verdadero y evidence_ref apuntando a la autorización real. Un hash por sí solo no demuestra consentimiento. El permiso no incluye alineación ni operaciones con cargo. Volvé a leer la tarea y comprobá el mismo sello, saldo, reservas, intentos, entradas y rechazos. Repetir exactamente el evento debe dejar el contador intacto. No alteres task.json ni el historial original.
+
+## Evidencia H3
+
+Una tarifa sin fechas debe declarar costo por segundo, tres precios positivos ordenados para 480p, 768p y 1080p y un ejemplo numérico exacto a 768p. La base debe coincidir con la tarifa unitaria de cuenta. Si la redacción no está reconocida, hay recargos, cambia la base o falla el ejemplo, mantené el bloqueo. La evidencia con fechas conserva su regla histórica. Los casos sin fecha en las pruebas son sintéticos. Solo el documento canónico archivado con sus fuentes y vigencia permite validar un recibo real. Una prueba local jamás habilita un envío.

@@ -242,6 +242,8 @@ def main():
     joints = commands.add_parser("review-articulation", help="Medir las piezas articuladas a escala de juego")
     joints.add_argument("package", type=Path)
     joints.add_argument("--art-scale", type=float, required=True)
+    joints.add_argument("--details", type=Path)
+    joints.add_argument("--crops", type=Path)
     unity = commands.add_parser("unity", help="Generar un .unitypackage con prefabs y una escena jugable")
     unity.add_argument("destination", type=Path)
     unity.add_argument("--layout", required=True, type=Path)
@@ -263,7 +265,7 @@ def main():
             return
         if args.command == "review-articulation":
             from turret_articulation_review import review_articulation
-            result = review_articulation(args.package, args.art_scale)
+            result = review_articulation(args.package, args.art_scale, details=args.details, crops=args.crops)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             if not result["passed"]:
                 parser.exit(1)

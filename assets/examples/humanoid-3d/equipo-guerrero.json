@@ -1,0 +1,35 @@
+{
+  "unit": "cm",
+  "items": [
+    {
+      "bone": "Espada",
+      "label": "Espada de doble filo",
+      "parent": "Mano.D",
+      "mode": "edge",
+      "longitudinal": [
+        0,
+        0,
+        -1
+      ],
+      "active": [
+        1,
+        0,
+        0
+      ],
+      "station": 42,
+      "tip": 54,
+      "stationWidth": 6.612,
+      "stationThickness": 2.418,
+      "window": [
+        68,
+        75
+      ]
+    },
+    {
+      "bone": "Escudo",
+      "label": "Escudo redondo",
+      "parent": "Antebrazo.I",
+      "mode": "guard"
+    }
+  ]
+}

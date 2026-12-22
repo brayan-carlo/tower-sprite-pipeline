@@ -27,6 +27,7 @@ import sprite_action_profiles as action_profiles
 import sprite_views as views
 import sprite_view_guides as guides
 import sprite_video_models as video_models
+import manus_video
 
 NANO='fal-ai/nano-banana-2/edit'
 H3=video_models.H3
@@ -75,6 +76,10 @@ def _result(state='BLOCKED', path=None, manifest=None, reason=None, retry=False,
     if state==READY and m.get('request',{}).get('alignment_policy') and not m.get('derivation'):
         action='annotate_homologous_body_point_and_align_body_x_before_visual_pass'
     profile = m.get('request',{}).get('motion_profile')
+    if isinstance(profile,dict):
+        anchors=profile.get('subject',{}).get('scale_anchors')
+        if anchors:
+            extra['required_scale_anchors']=list(anchors)
     if isinstance(profile, dict) and not _has_appearance(profile.get('subject')):
         extra['warnings'] = ['SOURCE_APPEARANCE_MISSING']
     if state == 'NEEDS_SOURCE_REVIEW':
@@ -94,9 +99,24 @@ def _result(state='BLOCKED', path=None, manifest=None, reason=None, retry=False,
             extra['raw_review']['review_evidence'] = f'{receipt_path}#sha256={last["raw_review_sha256"]}'
     if state == 'GUIDE_IMAGE_READY':
         extra['guide_candidate'] = str(_verified_raw(m['attempts'][-1]['jobs']['primary']))
+        extra['guide_sha256'] = sha_file(Path(extra['guide_candidate']))
+        extra['guide_attempt'] = m['attempts'][-1]['attempt_id']
         action = 'compare_single_pose_to_original_then_register_guide'
+    if state == 'GUIDE_REJECTED':
+        extra['guide_rejection'] = _guide_evidence(m, m['attempts'][-1])
+        action = 'inspect_guide_rejection_before_directed_revision'
     if _sheet_followup(m):
         extra['sheet_followup'] = _sheet_followup(m)
+    manus = m.get('request', {}).get('manus')
+    if manus:
+        job = manus_video.usage_source(m)
+        extra.update(provider='manus', manus_mode=manus['mode'], profile=manus.get('profile'),
+                     task_id=job.get('request_id'), credit_usage=job.get('credit_usage'),
+                     credit_split_verified=False, spent_estimate_basis='no_fal_reservation_manus_credits_separate')
+        if state == 'MANUS_LOCAL_ALPHA_REQUIRED':
+            action = 'resolve_local_alpha_permission_before_cleaning'
+        if state == 'MANUS_WAITING':
+            action = 'inspect_pending_confirmation_without_automatic_consent'
     budget={}
     if _managed(m) or task_snapshot is not None:
         try:
@@ -142,11 +162,11 @@ def _default_delay(action):
     return 150 if action == 'attack' else 100
 
 
-def plan_request(text, source_orientation=None, *, frames=None, frame_ms=None):
+def plan_request(text, source_orientation=None, *, frames=None, frame_ms=None, strategy=None):
     # A complete timing sequence is useful even before the source view is known.
     timed_chain = isinstance(text, str) and len(_TIMING.findall(text)) > 1
     try:
-        clips = views.parse_request(text, source_orientation, allow_unoriented=timed_chain)
+        clips = views.parse_request(text, source_orientation, allow_unoriented=timed_chain, continuity=strategy=='continuity')
     except ValueError as err:
         return {'state':'NEEDS_INPUT', 'detail':str(err), 'clips':[]}
     needed = []
@@ -173,6 +193,9 @@ def plan_request(text, source_orientation=None, *, frames=None, frame_ms=None):
     discontinuities = [i for i in range(1,len(clips)) if
                        clips[i-1]['orientation'] != clips[i].get('start_orientation',clips[i]['orientation'])]
     result = {'state':'CLIPS_PLANNED','clips':clips,'guide_views':needed,'compose_preview':len(clips)>1 and not discontinuities}
+    if (len(clips)==1 and clips[0]['action']=='run'
+            and clips[0]['orientation'] in ('front_left','front_right')):
+        result.update(profile='continuous_motion_v1',checks=['support_transfer','depth_gait'])
     if discontinuities:
         result['discontinuous_joins'] = discontinuities
     return result
@@ -195,13 +218,23 @@ def _intent(options):
     text = ' '.join(value for key in ('request_text', 'description', 'action')
                     if isinstance(value := options.get(key), str))
     text = ' '.join(_normal(text).replace('’', "'").split())
-    if options.get('local_only') or _LOCAL.search(text):
+    if (options.get('local_only') or _LOCAL.search(text)
+            or re.search(r"\b(?:sin (?:usar )?|no (?:usar |uses )?|without (?:using )?)manus\b", text)):
         return 'LOCAL_ONLY'
     if _QUOTE.search(text):
         return 'QUOTE'
     if _NO_SPEND.search(text):
         return 'GENERATION_SUPPRESSED'
     return None
+
+
+def _provider(options):
+    provider = options.get('provider') or 'fal'
+    if provider == 'fal' and (any(options.get(k) for k in ('manus_profile', 'manus_agent', 'manus_video',
+                                                           'manus_task', 'accept_variable_credits', 'allow_local_alpha'))
+                              or re.search(r'\bmanus\b', str(options.get('request_text') or ''), re.I)):
+        return 'unspecified'
+    return provider
 
 
 def _quote_route(options, clip):
@@ -235,6 +268,10 @@ def quote(options, *, transport=None):
     """Price independent requests using GET only. Never create a task, job or reservation."""
     if _intent(options) == 'LOCAL_ONLY':
         return _result('LOCAL_ONLY', next_action='plan_locally')
+    if _provider(options) == 'manus':
+        return manus_video.quote()
+    if _provider(options) != 'fal':
+        return _result('QUOTE_PENDING', reason='PROVIDER_REQUIRED')
     task = None
     try:
         if options.get('task_manifest'):
@@ -246,7 +283,8 @@ def quote(options, *, transport=None):
         clips = []
         if options.get('request_text'):
             plan = plan_request(options['request_text'], options.get('source_orientation'),
-                                frames=options.get('frames'), frame_ms=options.get('frame_ms'))
+                                frames=options.get('frames'), frame_ms=options.get('frame_ms'),
+                                strategy=options.get('strategy') or 'continuity')
             if plan['state'] == 'BLOCKED' or (plan['state'] == 'NEEDS_INPUT'
                                                and views.requests_all_views(options['request_text'])):
                 return plan
@@ -308,7 +346,8 @@ def _has_appearance(subject):
 def _options(options, *, background_layer=False):
     natural = options.get('request_text')
     if natural:
-        plan = plan_request(natural, options.get('source_orientation'), frames=options.get('frames'), frame_ms=options.get('frame_ms'))
+        plan = plan_request(natural, options.get('source_orientation'), frames=options.get('frames'),
+                            frame_ms=options.get('frame_ms'),strategy=options.get('strategy'))
         if plan['state'] != 'CLIPS_PLANNED' or len(plan['clips']) != 1:
             raise WorkflowError('REQUEST_REQUIRES_PLAN')
         clip = plan['clips'][0]
@@ -352,7 +391,9 @@ def _options(options, *, background_layer=False):
     elif start_orientation:
         raise WorkflowError('TURN_VIEWS_INVALID')
     depth_action = not background_layer and views.is_depth_view(orientation) and action in {'walk','attack'}
-    guided = turn or depth_action and strategy != 'sheet'
+    lateral_guide = (action=='walk' and orientation in ('left','right') and bool(options.get('start_guide'))
+                     and strategy!='sheet')
+    guided = turn or lateral_guide or depth_action and strategy != 'sheet'
     if not guided and (options.get('start_guide') or options.get('end_guide')):
         raise WorkflowError('GUIDE_CONDITIONING_REQUIRES_VIDEO')
     if orientation is None:raise WorkflowError('ORIENTATION_INVALID')
@@ -445,6 +486,9 @@ def _options(options, *, background_layer=False):
             raise WorkflowError('SOURCE_OBSERVATIONS_INVALID') from error
         if profile is None:
             raise WorkflowError('ACTION_PROFILE_UNSUPPORTED')
+        if lateral_guide:
+            # Keep the lateral gait phases and checks under the sealed guide review.
+            profile=dict(profile,schema='directional_action_v1')
         request['motion_profile'] = profile
         span = profile['subject'].get('equipment_span')
         if span:
@@ -459,6 +503,8 @@ def _options(options, *, background_layer=False):
     extra = {}
     if guided:
         records, inputs, missing_views = guides.resolve(source, request, options)
+        if lateral_guide and missing_views:
+            raise WorkflowError('VIEW_GUIDE_INVALID')
         extra = {'view_inputs':inputs, 'missing_views':missing_views}
         if not missing_views:
             request['view_guides'] = records
@@ -618,6 +664,50 @@ def _record_task_review(path,m,report):
     return path
 
 
+def _guide_evidence(m, attempt):
+    raw = _verified_raw(attempt['jobs']['primary'])
+    receipt = raw.parent / 'guide-rejection.json'
+    record = read_json(receipt)
+    expected = dict(schema='guide_rejection_v1', original_sha256=m['source']['sha256'],
+                    guide_sha256=sha_file(raw), orientation=m['request']['orientation'],
+                    attempt_id=attempt['attempt_id'], run_id=m['run_id'], decision='reject')
+    if (not isinstance(record,dict) or record != dict(expected, reason=record.get('reason'))
+            or not isinstance(record['reason'],str) or not 1<=len(record['reason'].strip())<=2000):
+        raise WorkflowError('GUIDE_REJECTION_TAMPERED')
+    return dict(defect='guide:'+record['guide_sha256'], evidence=f'{receipt}#sha256={sha_file(receipt)}')
+
+
+def reject_guide(manifest_path, attempt_id, guide_sha256, reason, *, guide_library=None):
+    """Record a negative human camera/material decision. Never creates a paid attempt."""
+    path=Path(manifest_path).expanduser().resolve()
+    try:
+        with run_lock(path.parent):
+            path,m=_load(path)
+            if (not _managed(m) or m['request'].get('guide_generation')!='single_pose_v1'
+                    or m['state'] not in ('GUIDE_IMAGE_READY','GUIDE_REJECTED')):
+                raise WorkflowError('GUIDE_REVIEW_UNAVAILABLE')
+            attempt=m['attempts'][-1]
+            raw=_verified_raw(attempt['jobs']['primary'])
+            if (attempt_id!=attempt['attempt_id'] or guide_sha256!=sha_file(raw)
+                    or not isinstance(reason,str) or not 1<=len(reason.strip())<=2000):
+                raise WorkflowError('GUIDE_REJECTION_INVALID')
+            receipt=raw.parent/'guide-rejection.json'
+            source=m['source']['sha256']
+            record=dict(schema='guide_rejection_v1',original_sha256=source, guide_sha256=guide_sha256,
+                        orientation=m['request']['orientation'],attempt_id=attempt_id,run_id=m['run_id'],
+                        decision='reject',reason=reason.strip())
+            new_or_identical(receipt, encoded(record))
+            denial=guides.rejection_path(guide_library or guides.LIBRARY, source, guide_sha256)
+            denial.parent.mkdir(parents=True,exist_ok=True)
+            new_or_identical(denial, encoded(dict(original_sha256=source,guide_sha256=guide_sha256)))
+            evidence=_guide_evidence(m,attempt)
+            task_ledger.record_review(m['request']['task_ref']['task_manifest'],m['run_id'],attempt_id,
+                                      'reject',[evidence['defect']],evidence['evidence'])
+            return _save(path,m,'GUIDE_REJECTED')
+    except (OSError,TypeError,KeyError,ValueError) as error:
+        return _result(path=path,reason=getattr(error,'code','GUIDE_REJECTION_INVALID'))
+
+
 def _reconcile_reviews(path,m):
     if not _managed(m) or not m.get('attempts'):return
     a=m['attempts'][-1];directory=path.parent/f'attempt-{a["index"]:02d}'
@@ -712,7 +802,7 @@ def _checked_attempt_dirs(root, m, task, pending):
                 or pending.get('feedback') is not None and not isinstance(pending['feedback'], str)
                 or not m['attempts'] and (pending['feedback'] is not None or pending['correction'] is not None
                                           or m['state'] not in ('INITIALIZED', 'BLOCKED', 'RUNTIME_REQUIRED'))
-                or m['attempts'] and m['state'] not in ASSEMBLED | {motion_review.REJECTED, 'TECHNICAL_REJECTED',
+                or m['attempts'] and m['state'] not in ASSEMBLED | {motion_review.REJECTED, 'GUIDE_REJECTED', 'TECHNICAL_REJECTED',
                                                                      'REMOTE_REJECTED', 'FAILED', 'CANCELLED'}
                 or encoded(pending) != encoded(_attempt_intent(m, pending['feedback'], pending['correction']))):
             raise WorkflowError('ATTEMPT_LEDGER_TAMPERED')
@@ -802,6 +892,17 @@ def _load(path,*,recover_bind=False,allow_reservation_lag=False,allow_pending=Fa
                     check_context(dict(schema='sprite_transport_context_v1',job_dir=j['path'],config_sha256=binding['config_sha256'],config_file_sha256=j['config_file_sha256'],source_sha256=config['source']['sha256']))
                     _reservation_lag(j,op,read_json(reservation) if reservation.exists() else None,allowed=allow_reservation_lag)
                 elif reservation.exists() and read_json(reservation)!={'reserved_usd':j['reserved_usd']}:raise WorkflowError('RESERVATION_TAMPERED')
+        if managed and request.get('guide_generation')=='single_pose_v1':
+            review=next(t for t in task['attempts'].values() if t['run_id']==m['run_id']
+                        and t['attempt_id']==a['attempt_id']).get('review',{})
+            if any(d.startswith('guide:') for d in review.get('defects',[])):
+                evidence=_guide_evidence(m,a)
+                if review!=dict(decision='reject',defects=[evidence['defect']],evidence=evidence['evidence']):
+                    raise WorkflowError('GUIDE_REJECTION_TAMPERED')
+                if i==len(m['attempts']):
+                    m['state']='GUIDE_REJECTED'
+            elif i==len(m['attempts']) and m['state']=='GUIDE_REJECTED':
+                raise WorkflowError('GUIDE_REJECTION_TAMPERED')
         if a.get('prepared') and sha_file(a['prepared']['path'])!=a['prepared']['sha256']:raise WorkflowError('SOURCE_TAMPERED')
         if managed and a.get('prepared'):_verify_prepared(m,a)
         if motion_review.applies(m) and ('raw_preview' in a or a.get('sampling') or 'cleanup' in a['jobs']):
@@ -822,16 +923,26 @@ def _load(path,*,recover_bind=False,allow_reservation_lag=False,allow_pending=Fa
             if a.get('sheet_followup', {}) != expected:
                 raise WorkflowError('RAW_REVIEW_TAMPERED')
         if managed and a.get('sampling'):_verify_sampling(m,a)
+    if 'manus' in request and not m.get('derivation'):
+        manus_video.check_run(m)
     if _result(manifest=m)['spent_estimate_usd']>m['authorization']['max_cost_usd']+1e-10:raise WorkflowError('RESERVATION_TAMPERED')
     if m.get('derivation'):
         if m['state'] not in ASSEMBLED:raise WorkflowError('ALIGNMENT_PROOF_INVALID')
         from sprite_alignment_workflow import verify_alignment
         verify_alignment(m)
         parent=read_json(root/'derivation/parent-manifest.json')
-        if parent.get('request',{}).get('view_guides'):
+        if parent.get('request',{}).get('view_guides') or 'manus' in parent.get('request',{}):
             _, live = _load(m['derivation']['parent_manifest'])
             if live['authorization_scope_sha256'] != m['derivation']['parent_scope_sha256']:
                 raise WorkflowError('ALIGNMENT_PROOF_INVALID')
+            if 'manus' in parent['request']:
+                _verify_artifacts(live)
+                if _review_target(live) != _review_target(parent) or live['attempts'] != parent['attempts']:
+                    raise WorkflowError('ALIGNMENT_PROOF_INVALID')
+                if live['state'] == VISUAL_REJECTED:
+                    defects = _validate_visual_report(live,read_json(live['visual_review']['path']))
+                    if not defects or not all(d.startswith('position_x:') for d in defects):
+                        raise WorkflowError('TASK_SOURCE_DEFECT_UNRESOLVED')
         if parent.get('request',{}).get('route')=='regional_video_inpaint_v1':
             if parent.get('derivation'):
                 _,live=_load(m['derivation']['parent_manifest'])
@@ -969,8 +1080,11 @@ def _validate_visual_report(m, report):
         if m['request'].get('motion_profile'):
             observed = {a['name'].strip().casefold() for a in anchors}
             expected = m['request']['motion_profile']['subject']['scale_anchors']
-            if any(name.casefold() not in observed for name in expected):
-                raise WorkflowError('SOURCE_SCALE_ANCHORS_REQUIRED')
+            missing=[name for name in expected if name.casefold() not in observed]
+            if missing:
+                error=WorkflowError('SOURCE_SCALE_ANCHORS_REQUIRED')
+                error.missing_scale_anchors=missing
+                raise error
             _validate_equipment_frames(m['request'], report)
     findings=report.get('flagged_frame_findings',[])
     if not isinstance(findings,list):raise WorkflowError('VISUAL_REVIEW_INVALID')
@@ -1064,7 +1178,10 @@ def record_visual_review(manifest_path, review_file):
             m['visual_review']={'path':str(receipt),'sha256':sha_file(receipt)}
             return _save(path,m,DELIVERABLE if report['decision']=='pass' else VISUAL_REJECTED)
     except (OSError,ValueError,KeyError,TypeError) as e:
-        return _result(path=path,manifest=m,reason=getattr(e,'code','VISUAL_REVIEW_INVALID'))
+        more={}
+        if hasattr(e,'missing_scale_anchors'):
+            more['missing_scale_anchors']=e.missing_scale_anchors
+        return _result(path=path,manifest=m,reason=getattr(e,'code','VISUAL_REVIEW_INVALID'),**more)
 
 
 def export_artifacts(manifest_path, output_dir):
@@ -1233,7 +1350,7 @@ def _official_markdown_pricing(document, model):
     return text, '\n'.join(sections.get('input schema', []))
 
 
-def _markdown_public_rates(document, model, retrieved_day):
+def _markdown_public_rates(document, model, retrieved_day, account_base=None):
     """Reproduce the rates from the direct model's archived Pricing section."""
     text, input_schema = _official_markdown_pricing(document, model)
     number = r'[0-9]+(?:\.[0-9]+)?'
@@ -1255,6 +1372,26 @@ def _markdown_public_rates(document, model, retrieved_day):
                 raise WorkflowError('PRICE_RECEIPT_INVALID')
         return Decimal(match[1]), Decimal(match[2])
 
+    # Undated quotes must include an exact 768p example. No discount inference.
+    price = r'\$((?:0|[1-9][0-9]{0,7})(?:\.[0-9]{1,16})?)'
+    prefix = r'Billing is calculated per second of (?:video generated|output video)\. '
+    triple = (rf'(?:Video costs |Rates are )?{price} per second at 480p, {price} per second at 768p, and {price} per second at 1080p',
+              rf'(?:Rates are |Standard rates are )?{price} at 480p, {price} at 768p, and {price} at 1080p per second',
+              rf'(?:Standard rates are |Rates are |Video costs ){price}, {price}, and {price} per second at 480p, 768p, and 1080p, respectively')
+    example = (rf'\. For example, ([1-9][0-9]{{0,3}}) seconds of video at 768p costs {price}\.',
+               rf'(?:, so a|\. For example, a) ([1-9][0-9]{{0,3}})-second (?:768p (?:clip|video)|video at 768p) costs {price}\.')
+    for table in triple:
+        for sample in example:
+            hit = re.fullmatch(prefix + table + sample, text)
+            if not hit:
+                continue
+            low, high, full, seconds, cost = map(Decimal,hit.groups())
+            with localcontext() as ctx:
+                ctx.prec=64
+                if (not 0 < low <= high <= full or high*seconds != cost
+                        or account_base is not None and account_base != low):
+                    raise WorkflowError('PRICE_RECEIPT_INVALID')
+            return low, high
     month_day = r'[A-Za-z]+ [0-9]{1,2}'
     date_text = rf'{month_day}, [0-9]{{4}}'
     months = 'January February March April May June July August September October November December'.split()
@@ -1397,7 +1534,7 @@ def _quote(directory,response,*,plan=None):
                 if public_base!=base:raise WorkflowError('PRICE_RECEIPT_INVALID')
             else:
                 _verify_markdown_account_price(body,model)
-                if (public_base,rate)!=_markdown_public_rates(public,model,retrieved.date()):raise WorkflowError('PRICE_RECEIPT_INVALID')
+                if (public_base,rate)!=_markdown_public_rates(public,model,retrieved.date(),base):raise WorkflowError('PRICE_RECEIPT_INVALID')
                 if model==H3 and base>public_base:raise WorkflowError('PRICE_RECEIPT_INVALID')
             if model==NANO and (public_base!=base or rate!=Decimal('1.5')):raise WorkflowError('PRICE_RECEIPT_INVALID')
     with localcontext() as context:
@@ -1759,8 +1896,9 @@ def _finish_sheet_assembly_failure(path, m, attempt):
     return _result('TECHNICAL_REJECTED', path, m, code, technical_review_evidence=evidence)
 
 
-def _drive(path,m,transport,poll_seconds):
+def _drive(path,m,transport,poll_seconds,*,allow_manus_submit=False,allow_local_alpha=False):
     _reconcile_reviews(path,m)
+    if m['state']=='GUIDE_REJECTED':return _result(m['state'],path,m)
     if m['state'] in ASSEMBLED:_verify_visual_state(m);return _result(m['state'],path,m)
     terminal = _terminal_primary(path, m)
     if terminal:
@@ -1806,7 +1944,11 @@ def _drive(path,m,transport,poll_seconds):
                 a['prepared'] = prepare_source(source,directory/'prepared-source.png',pixel_art=q['pixel_art'])
                 source = Path(a['prepared']['path'])
                 _save(path,m)
-        primary=_job(path,m,a,'primary',source);response=_run_job(path,m,primary,transport,deadline)
+        if 'manus' in q:
+            response=manus_video.primary(path,m,a,deadline,allow_manus_submit)
+            primary=a['jobs']['primary']
+        else:
+            primary=_job(path,m,a,'primary',source);response=_run_job(path,m,primary,transport,deadline)
         if response.get('state')!='DOWNLOADED':return _terminal_primary(path,m) or _job_result(path,m,response)
         raw=_verified_raw(primary)
         if q.get('guide_generation') == 'single_pose_v1':
@@ -1818,6 +1960,11 @@ def _drive(path,m,transport,poll_seconds):
             return _save(path, m, motion_review.REQUIRED)
         if profiled:
             motion_review.receipt(m, a, require_pass=True)
+        if 'manus' in q and not a.get('local_alpha_authorized'):
+            if not (allow_local_alpha or m['authorization'].get('allow_local_alpha')):
+                return _save(path,m,'MANUS_LOCAL_ALPHA_REQUIRED','LOCAL_ALPHA_PERMISSION_REQUIRED')
+            a['local_alpha_authorized']=True
+            _save(path,m)
         if q['route']=='video' and recovering and a.get('sampling'):
             raw=Path(a['sampling']['grid_path'])  # Validated existing sampling; recover a known cleanup before new local work.
         elif q['route']=='video':
@@ -1838,8 +1985,15 @@ def _drive(path,m,transport,poll_seconds):
                     _reconcile_reviews(path,m)
                 return _save(path,m,'TECHNICAL_REJECTED',error.code)
             a['sampling']=sampling;raw=Path(sampling['grid_path']);_save(path,m)
+        if 'manus' in q:
+            try:
+                raw,projection_grid=manus_video.clean_grid(path,m,a)
+                _save(path,m)
+            except WorkflowError as error:
+                return _save(path,m,'TECHNICAL_REJECTED',error.code)
         while True:
             if 'cleanup' in a['jobs']:
+                if 'manus' in q:raise WorkflowError('MANUS_SCOPE_INVALID')
                 response=_run_job(path,m,a['jobs']['cleanup'],transport,deadline)
                 if response.get('state')!='DOWNLOADED':return _job_result(path,m,response)
                 raw=Path(a['jobs']['cleanup']['raw_path'])
@@ -1847,10 +2001,10 @@ def _drive(path,m,transport,poll_seconds):
             try:
                 projection = {}
                 if q.get('video_scale_policy') == VIDEO_SCALE_POLICY:
-                    projection['source_video_grid'] = Path(a['sampling']['grid_path'])
+                    projection['source_video_grid'] = projection_grid if 'manus' in q else Path(a['sampling']['grid_path'])
                 assembled=assemble_sheet(raw,path.parent/f'attempt-{a["index"]:02d}'/'artifacts',frame_count=q['frames'],columns=q['columns'],rows=q['rows'],canvas=tuple(q['canvas']),frame_ms=q['frame_ms'],loop=q['loop'],pixel_art=q['pixel_art'],grounded=q['grounded'],**projection)
             except SheetImageError as e:
-                if e.code=='ALPHA_REQUIRED' and 'cleanup' not in a['jobs']:
+                if e.code=='ALPHA_REQUIRED' and 'cleanup' not in a['jobs'] and 'manus' not in q:
                     if sheet_review.applies(m):
                         if 'sheet_preview' not in a:
                             sheet_review.prepare(m, a, raw)
@@ -2132,13 +2286,18 @@ def generate(options:dict,*,transport=None)->dict:
         return quote(options, transport=transport)
     if intent:
         return _result(intent, next_action='plan_locally')
+    if _provider(options) not in ('manus','fal'):
+        return _result(reason='PROVIDER_REQUIRED')
     validated_task=None
     try:
         if options.get('request_text'):
             proposed = plan_request(options['request_text'], options.get('source_orientation'),
-                                    frames=options.get('frames'), frame_ms=options.get('frame_ms'))
+                                    frames=options.get('frames'), frame_ms=options.get('frame_ms'),
+                                    strategy=options.get('strategy') or 'continuity')
             if proposed['state'] != 'CLIPS_PLANNED' or len(proposed['clips']) > 1:
                 return proposed
+        if _provider(options) == 'manus':
+            return manus_video.generate(options)
         implicit = not options.get('strategy') and not options.get('video_model')
         options = dict(options)
         if implicit:
@@ -2228,6 +2387,8 @@ def _restricted_run(manifest_path, transport, **options):
         try:
             _, manifest, _ = _read_scope(Path(manifest_path).expanduser().resolve())
             request = manifest['request']
+            if 'manus' in request:
+                return manus_video.quote()
             return quote(dict(strategy=request['route'], video_model=request.get('video_model'),
                               task_manifest=request.get('task_ref',{}).get('task_manifest')), transport=transport)
         except (OSError, ValueError, KeyError, TypeError):
@@ -2237,7 +2398,7 @@ def _restricted_run(manifest_path, transport, **options):
     return None
 
 
-def resume(manifest_path,*,transport=None,poll_seconds=45,request_text=None,local_only=False)->dict:
+def resume(manifest_path,*,transport=None,poll_seconds=45,request_text=None,local_only=False,allow_local_alpha=False)->dict:
     restricted = _restricted_run(manifest_path, transport, request_text=request_text, local_only=local_only)
     if restricted:
         return restricted
@@ -2254,6 +2415,8 @@ def resume(manifest_path,*,transport=None,poll_seconds=45,request_text=None,loca
             if 'pending_attempt' in m:
                 _commit_attempt(path, m, recovering=True)
             _repair_reservation_mirrors(path,m)
+            if allow_local_alpha and 'manus' in m['request']:
+                return _drive(path,m,None,poll,allow_local_alpha=True)
             return _drive(path,m,transport or _transport,poll)
     except Exception as e:
         code=getattr(e,'code','WORKFLOW_INTERRUPTED')
@@ -2270,6 +2433,8 @@ def revise(manifest_path,feedback,*,transport=None,poll_seconds=45,correction=No
         if not isinstance(feedback,str) or not 1<=len(feedback.strip())<=2000:raise WorkflowError('FEEDBACK_REQUIRED')
         poll=_poll(poll_seconds)
         path,m,_=_read_scope(path)
+        if 'manus' in m['request']:
+            return _result(path=path, manifest=m, reason='MANUS_NEW_AUTHORIZATION_REQUIRED')
         if m['request'].get('route')=='regional_video_inpaint_v1' and not m.get('derivation'):
             raise WorkflowError('REGIONAL_DRIVER_REQUIRED')
         if m['request'].get('route')=='endpoint_cycle_v1' and not m.get('derivation'):
@@ -2281,7 +2446,14 @@ def revise(manifest_path,feedback,*,transport=None,poll_seconds=45,correction=No
                 _reconcile_reviews(path,m)
                 _terminal_primary(path, m)
             if m['state']=='SUBMISSION_STATUS_UNKNOWN':return _result(m['state'],path,m,m.get('block_reason'))
-            if m['state'] not in ASSEMBLED|{motion_review.REJECTED,'TECHNICAL_REJECTED','REMOTE_REJECTED','FAILED','CANCELLED'}:raise WorkflowError('REVISION_REQUIRES_FINISHED_ATTEMPT')
+            if m['state'] not in ASSEMBLED|{motion_review.REJECTED,'GUIDE_REJECTED','TECHNICAL_REJECTED','REMOTE_REJECTED','FAILED','CANCELLED'}:raise WorkflowError('REVISION_REQUIRES_FINISHED_ATTEMPT')
+            if m['state']=='GUIDE_REJECTED':
+                proof=_guide_evidence(m,m['attempts'][-1])
+                if (not isinstance(correction,dict) or not isinstance(correction.get('plan'),str)
+                        or not correction['plan'].strip() or correction!=dict(proof,plan=correction['plan'])):
+                    raise WorkflowError('TASK_CORRECTION_REQUIRED')
+                if correction['plan'].strip() not in feedback:
+                    feedback+='\nCorrection plan: '+correction['plan'].strip()
             if m['state'] == motion_review.REJECTED:
                 rejected = _raw_reviewer(m).receipt(m, m['attempts'][-1])
                 if not rejected or not rejected[2]:
@@ -2319,6 +2491,13 @@ def main(argv=None):
     gen.add_argument('--ffmpeg-exe');gen.add_argument('--cycle-start-seconds',type=float);gen.add_argument('--cycle-duration-seconds',type=float)
     gen.add_argument('--poll-seconds',type=float,default=45)
     gen.add_argument('--subject-file',help='Observed anatomy or layer, attachments and scale landmarks from the source PNG.')
+    gen.add_argument('--provider', choices=['fal','manus'], default='fal')
+    gen.add_argument('--manus-profile', help='Isolated credential profile, e.g. nicolas.')
+    gen.add_argument('--manus-agent', choices=['standard','lite'])
+    gen.add_argument('--manus-task', help='Stable identifier for the authorized set of actions.')
+    gen.add_argument('--accept-variable-credits', action='store_true', help='Authorize a single Manus task with variable credit usage.')
+    gen.add_argument('--manus-video', help='Existing MP4 for offline import, with no provider submission.')
+    gen.add_argument('--allow-local-alpha', action='store_true', help='Apply existing permission for local background cleanup.')
     gen.add_argument('--task-manifest');gen.add_argument('--target-id')
     gen.add_argument('--local-only', action='store_true', help='Do not connect to FAL, even for prices.')
     gen.add_argument('--require-appearance', action='store_true', help='Require verified features and surface from the PNG.')
@@ -2328,9 +2507,15 @@ def main(argv=None):
     commands.add_parser('generate', parents=[gen])
     commands.add_parser('quote', parents=[gen], help='Read prices without uploading images or reserving a budget.')
     planner=commands.add_parser('plan');planner.add_argument('--request', required=True)
+    planner.add_argument('--strategy',choices=['continuity','auto','sheet','video'])
     planner.add_argument('--source-orientation');planner.add_argument('--frames',type=int);planner.add_argument('--frame-ms',type=int)
+    denial=commands.add_parser('reject-guide')
+    for flag in ('run-manifest','attempt-id','guide-sha256','reason'):
+        denial.add_argument('--'+flag,required=True)
+    denial.add_argument('--guide-library')
     for name in ['resume','inspect','revise']:
         sub=commands.add_parser(name);sub.add_argument('--run-manifest',required=True)
+        if name=='resume':sub.add_argument('--allow-local-alpha',action='store_true')
         if name!='inspect':
             sub.add_argument('--poll-seconds',type=float,default=45)
             sub.add_argument('--request',dest='request_text')
@@ -2345,12 +2530,19 @@ def main(argv=None):
                            help='Observed source indices for one walk or run stride, from one loaded contact to its next occurrence.')
     export_parser=commands.add_parser('export');export_parser.add_argument('--run-manifest',required=True);export_parser.add_argument('--output-dir',required=True)
     options=vars(parser.parse_args(argv));command=options.pop('command')
-    if command=='generate':result=generate(options)
+    if command=='reject-guide':
+        result=reject_guide(options['run_manifest'],options['attempt_id'],options['guide_sha256'],
+                            options['reason'],guide_library=options.get('guide_library'))
+        if result['state']=='GUIDE_REJECTED':
+            print(json.dumps(result,ensure_ascii=False))
+            return 0
+    elif command=='generate':result=generate(options)
     elif command=='quote':result=quote(options)
-    elif command=='plan':result=plan_request(options['request'], options['source_orientation'], frames=options['frames'], frame_ms=options['frame_ms'])
+    elif command=='plan':result=plan_request(options['request'], options['source_orientation'], frames=options['frames'], frame_ms=options['frame_ms'],strategy=options.get('strategy'))
     elif command=='inspect':result=inspect(options['run_manifest'])
     elif command=='resume':result=resume(options['run_manifest'],poll_seconds=options['poll_seconds'],
-                                         request_text=options['request_text'],local_only=options['local_only'])
+                                         request_text=options['request_text'],local_only=options['local_only'],
+                                         allow_local_alpha=options['allow_local_alpha'])
     elif command=='review':result=record_visual_review(options['run_manifest'],options['review_file'])
     elif command=='review-raw':result=review_raw(options['run_manifest'],options['review_file'])
     elif command=='select-frames':result=select_frames(options['run_manifest'],options['indices'],stride_contacts=options['stride_contacts'])
@@ -2358,5 +2550,5 @@ def main(argv=None):
     else:result=revise(options['run_manifest'],options['feedback'],poll_seconds=options['poll_seconds'],
                        request_text=options['request_text'],local_only=options['local_only'],
                        correction=read_json(options['correction_file']) if options.get('correction_file') else None)
-    print(json.dumps(result,ensure_ascii=False));return 0 if result['state'] in {READY,DELIVERABLE,'QUOTED','LOCAL_ONLY','GENERATION_SUPPRESSED','PENDING','NEEDS_INPUT','NEEDS_SOURCE_REVIEW','NEEDS_VIEW_GUIDES','CLIPS_PLANNED','GUIDE_IMAGE_READY',motion_review.REQUIRED,motion_review.APPROVED,sheet_review.UNCERTAIN} else 2
+    print(json.dumps(result,ensure_ascii=False));return 0 if result['state'] in {READY,DELIVERABLE,'QUOTED','LOCAL_ONLY','GENERATION_SUPPRESSED','PENDING','MANUS_WAITING','MANUS_LOCAL_ALPHA_REQUIRED','NEEDS_INPUT','NEEDS_SOURCE_REVIEW','NEEDS_VIEW_GUIDES','CLIPS_PLANNED','GUIDE_IMAGE_READY',motion_review.REQUIRED,motion_review.APPROVED,sheet_review.UNCERTAIN} else 2
 if __name__=='__main__':raise SystemExit(main())

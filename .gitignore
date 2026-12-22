@@ -35,3 +35,4 @@ _publication/
 **/docs/superpowers/
 **/runs/
 **/outputs/
+*.dpapi

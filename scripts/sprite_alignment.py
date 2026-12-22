@@ -33,6 +33,25 @@ def _items(value, code, label):
         raise AlignmentError(code, f"{label} must be an ordered iterable.") from error
 
 
+def planted_pivots(report, source_pivot):
+    """Optional bottom-origin sprite pivots for a planted strike. No image writes."""
+    import math
+    width,height=(report['output_canvas'][k] for k in ('width','height'))
+    x,y=source_pivot
+    if (report.get('policy')!=POLICY or width<=0 or height!=report['input_canvas']['height']
+            or not (0<=x<=report['input_canvas']['width'] and 0<=y<=height)):
+        raise ValueError('Incompatible canvas or source pivot')
+    result=[]
+    for i,step in enumerate(report['transforms']):
+        # dx already includes enlargement. Coordinates use pixel boundaries.
+        u,v=(x+step['dx'])/width,1.-y/height
+        if (step['frame_index']!=i or step['scale']!=1 or step['dy']!=0
+                or not math.isfinite(u) or not (0<=u<=1)):
+            raise ValueError('Planted pivot incompatible with this transform')
+        result.append(dict(frame_index=i,pivot=[u,v]))
+    return result
+
+
 def align_body_x(frames, anchors, *, canvas_width=None):
     """Return new RGBA frames and a JSON-serializable transformation report.
 
